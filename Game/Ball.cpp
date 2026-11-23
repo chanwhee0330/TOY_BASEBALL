@@ -18,6 +18,9 @@ namespace
 	// 1.8m, 4제곱이면 홈까지 60% 쯤 왔을 때 땅에서 약 1.76m로 가장 높고, 홈까지 약 1m를 뚝 떨어진다.
 	constexpr float BREAK_DROP = meters(1.8f);
 	constexpr float BREAK_POWER = 4.0f;
+	// 좌우로 조준한 공이 옆으로 꺾이는 시점. 4제곱이면 홈까지 절반 왔을 때 옆으로 6%만 가 있고,
+	// 75%에서 32%, 90%에서 66%로 뒤쪽에서 휙 꺾인다.
+	constexpr float SWERVE_POWER = 4.0f;
 	// 공이 포수 뒤 이만큼(z)까지 가면 투구를 끝낸다
 	constexpr float END_Z = 2.5f;
 	// 잔상: 공이 이만큼 움직일 때마다 위치를 남기고, 최근 TRAIL_COUNT개를 점점 작게 그린다.
@@ -180,21 +183,29 @@ bool Ball::TryHit(PitchType swingType, int stance, double timingError, double ti
 	return true;
 }
 
-// 직구: start → target 직선.
-// 변화구: 목표보다 drop만큼 높은 곳을 향하다가 -drop * s^BREAK_POWER 만큼 떨어져, s = 1에서 정확히 target을 지난다.
-// 높은 제곱이라 처음에는 거의 안 떨어지고 홈 가까이에서 갑자기 꺾인다.
+// 앞뒤(z): start → target 일정하게.
+// 높이(y): 직구는 곧게. 변화구는 목표보다 drop만큼 높은 곳을 향하다가 -drop * s^BREAK_POWER 만큼 떨어져,
+//          s = 1에서 정확히 target 높이를 지난다. 높은 제곱이라 홈 가까이에서 갑자기 꺾인다.
+// 좌우(x): 좌우로 조준한 공은 s^SWERVE_POWER 만큼만 옆으로 가서, 중간까지는 거의 가운데로 똑바로 오다가
+//          뒤쪽에서 휙 꺾여 s = 1에서 정확히 target 좌우 위치를 지난다.
 glm::vec3 Ball::PathPoint(float s) const
 {
-	const glm::vec3 up(0.0f, 1.0f, 0.0f);
 	if (s > 1.0f) return PathPoint(1.0f) + PathTangent(1.0f) * (s - 1.0f); // 홈을 지난 뒤에는 그 방향 그대로 간다
-	return start + (target + up * drop - start) * s - up * (drop * std::pow(s, BREAK_POWER));
+	return {
+		start.x + (target.x - start.x) * std::pow(s, SWERVE_POWER),
+		start.y + (target.y + drop - start.y) * s - drop * std::pow(s, BREAK_POWER),
+		start.z + (target.z - start.z) * s,
+	};
 }
 
 glm::vec3 Ball::PathTangent(float s) const
 {
-	const glm::vec3 up(0.0f, 1.0f, 0.0f);
 	if (s > 1.0f) s = 1.0f;
-	return (target + up * drop - start) - up * (BREAK_POWER * drop * std::pow(s, BREAK_POWER - 1.0f));
+	return {
+		(target.x - start.x) * SWERVE_POWER * std::pow(s, SWERVE_POWER - 1.0f),
+		(target.y + drop - start.y) - BREAK_POWER * drop * std::pow(s, BREAK_POWER - 1.0f),
+		target.z - start.z,
+	};
 }
 
 void Ball::Update(float deltaTime)
