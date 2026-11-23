@@ -41,7 +41,7 @@
     <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\runner_blue.obj;$(GraphicsProjectRoot)Assets\Models\runner_blue.mtl;$(GraphicsProjectRoot)Assets\Models\runner_red.obj;$(GraphicsProjectRoot)Assets\Models\runner_red.mtl" />
     <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\hole.obj;$(GraphicsProjectRoot)Assets\Models\hole.mtl" />
     <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\bat.obj;$(GraphicsProjectRoot)Assets\Models\bat.mtl" />
-    <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\ball.obj;$(GraphicsProjectRoot)Assets\Models\ball.mtl" />
+    <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\ball.obj;$(GraphicsProjectRoot)Assets\Models\ball.mtl;$(GraphicsProjectRoot)Assets\Models\ball.png" />
     <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\pitching_machine.obj;$(GraphicsProjectRoot)Assets\Models\pitching_machine.mtl" />
     <UpToDateCheckInput Include="@(GraphicsRuntimeFile);@(GraphicsModelFile)" />
     <UpToDateCheckOutput Include="@(GraphicsRuntimeFile->'$(OutDir)%(Filename)%(Extension)');@(GraphicsModelFile->'$(OutDir)Assets\Models\%(Filename)%(Extension)')" />

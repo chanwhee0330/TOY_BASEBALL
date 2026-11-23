@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <filesystem>
 
 #include <glm/glm.hpp>
@@ -20,6 +21,8 @@ public:
 
 	bool Init(const std::filesystem::path& modelDirectory);
 	void Draw(GLuint shaderProgramID, const glm::mat4& viewProjection) const;
+	// 투구 중인 공 뒤에 남는 잔상 (구종과 상관없이 같은 색). 그림자 패스에서는 그리지 않는다.
+	void DrawTrail(GLuint shaderProgramID, const glm::mat4& viewProjection) const;
 	void Delete();
 
 	// start에서 target(홈플레이트 위 통과점)으로 speed(단위/초)만큼 빠르게 던진다.
@@ -57,4 +60,6 @@ private:
 	float plateCrossingFraction = -1.0f;
 	glm::vec3 position{0.0f};
 	glm::vec3 velocity{0.0f};
+	float spinAngle = 0.0f;             // 실밥이 돌아 보이도록 공을 굴리는 각도 (라디안)
+	std::deque<glm::vec3> trail;         // 최근 위치 (앞쪽이 가장 최근)
 };

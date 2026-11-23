@@ -12,6 +12,7 @@ struct Material
 {
 	glm::vec3 color{1.0f};
 	glm::vec3 emission{0.0f};
+	std::filesystem::path texture; // map_Kd
 };
 
 bool read_mtl_file(const std::filesystem::path& filename,
@@ -37,6 +38,13 @@ bool read_mtl_file(const std::filesystem::path& filename,
 			if (!(row >> name)) return false;
 			material = &materials[name];
 		}
+		else if (type == "map_Kd")
+		{
+			if (material == nullptr) return false;
+			std::string textureFile;
+			if (!(row >> textureFile)) return false;
+			material->texture = filename.parent_path() / textureFile;
+		}
 		else if (type == "Kd" || type == "Ke")
 		{
 			if (material == nullptr) return false;
@@ -59,7 +67,8 @@ bool read_obj_index(std::string_view token, size_t count, size_t& index)
 	return true;
 }
 
-bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& vertices)
+bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& vertices,
+	std::filesystem::path* texturePath)
 {
 	std::ifstream file(filename);
 	if (!file)
@@ -70,6 +79,7 @@ bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& v
 
 	std::vector<glm::vec3> positions;
 	std::vector<glm::vec3> normals;
+	std::vector<glm::vec2> texcoords;
 	std::unordered_map<std::string, Material> materials;
 	Material material;
 	std::vector<Vertex> modelVertices;
@@ -93,6 +103,12 @@ bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& v
 			if (!(row >> value.x >> value.y >> value.z)) return fail(L"Invalid vertex or normal.");
 			(type == "v" ? positions : normals).push_back(value);
 		}
+		else if (type == "vt")
+		{
+			glm::vec2 value;
+			if (!(row >> value.x >> value.y)) return fail(L"Invalid texture coordinate.");
+			texcoords.push_back(value);
+		}
 		else if (type == "mtllib")
 		{
 			std::string materialFile;
@@ -106,10 +122,11 @@ bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& v
 			auto found = materials.find(name);
 			if (found == materials.end()) return fail(L"Unknown material.");
 			material = found->second;
+			if (texturePath != nullptr && texturePath->empty() && !material.texture.empty()) *texturePath = material.texture;
 		}
 		else if (type == "f")
 		{
-			// 경기장 면은 삼각형이며 v/vt/vn에서 위치와 법선을 사용한다.
+			// 면은 삼각형이며 v/vt/vn에서 위치, 텍스처 좌표, 법선을 사용한다. vt가 비어 있으면(v//vn) (0, 0)으로 둔다.
 			for (int corner = 0; corner < 3; ++corner)
 			{
 				std::string token;
@@ -126,9 +143,17 @@ bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& v
 				{
 					return fail(L"Invalid position or normal index.");
 				}
+				glm::vec2 uv(0.0f);
+				const std::string_view uvIndexText = indices.substr(firstSlash + 1, secondSlash - firstSlash - 1);
+				if (!uvIndexText.empty())
+				{
+					size_t uvIndex = 0;
+					if (!read_obj_index(uvIndexText, texcoords.size(), uvIndex)) return fail(L"Invalid texture coordinate index.");
+					uv = texcoords[uvIndex];
+				}
 
 				modelVertices.push_back({
-					positions[positionIndex], material.color, normals[normalIndex], material.emission
+					positions[positionIndex], material.color, normals[normalIndex], material.emission, uv
 				});
 			}
 			std::string extra;

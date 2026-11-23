@@ -8,11 +8,18 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "Model.h"
+#include "Texture.h"
 
 bool InitBuffer(const std::filesystem::path& modelPath, Mesh& mesh)
 {
 	std::vector<Vertex> vertices;
-	if (!read_obj_file(modelPath, vertices)) return false;
+	std::filesystem::path texturePath;
+	if (!read_obj_file(modelPath, vertices, &texturePath)) return false;
+	if (!texturePath.empty())
+	{
+		mesh.texture = LoadTexture(texturePath);
+		if (mesh.texture == 0) return false;
+	}
 	mesh.vertexCount = static_cast<GLsizei>(vertices.size());
 
 	glGenVertexArrays(1, &mesh.VAO);
@@ -21,7 +28,7 @@ bool InitBuffer(const std::filesystem::path& modelPath, Mesh& mesh)
 	glBindBuffer(GL_ARRAY_BUFFER, mesh.VBO);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * vertices.size(), vertices.data(), GL_STATIC_DRAW);
 
-	//--- 정점 위치, 재질색, 법선, 발광색을 vertex.glsl에 전달한다.
+	//--- 정점 위치, 재질색, 법선, 발광색, 텍스처 좌표를 vertex.glsl에 전달한다.
 	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), nullptr);
 	glEnableVertexAttribArray(0);
 	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, color)));
@@ -30,6 +37,8 @@ bool InitBuffer(const std::filesystem::path& modelPath, Mesh& mesh)
 	glEnableVertexAttribArray(2);
 	glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, emission)));
 	glEnableVertexAttribArray(3);
+	glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, uv)));
+	glEnableVertexAttribArray(4);
 	glBindVertexArray(0);
 
 	std::cout << modelPath.filename().string() << " loaded: " << mesh.vertexCount / 3 << " triangles\n";
@@ -40,6 +49,7 @@ void DeleteBuffer(Mesh& mesh)
 {
 	if (mesh.VBO != 0) glDeleteBuffers(1, &mesh.VBO);
 	if (mesh.VAO != 0) glDeleteVertexArrays(1, &mesh.VAO);
+	if (mesh.texture != 0) glDeleteTextures(1, &mesh.texture);
 	mesh = {};
 }
 
@@ -51,8 +61,20 @@ void drawMesh(GLuint shaderProgramID, const Mesh& mesh, const glm::mat4& model, 
 	location = glGetUniformLocation(shaderProgramID, "model");
 	glUniformMatrix4fv(location, 1, GL_FALSE, glm::value_ptr(model));
 
+	// 텍스처가 있는 모델은 1번 텍스처 자리에 묶는다 (0번은 그림자 맵이 쓴다).
+	const GLint useTexture = glGetUniformLocation(shaderProgramID, "useTexture");
+	if (mesh.texture != 0)
+	{
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, mesh.texture);
+		glUniform1i(glGetUniformLocation(shaderProgramID, "diffuseTexture"), 1);
+		glActiveTexture(GL_TEXTURE0);
+	}
+	glUniform1i(useTexture, mesh.texture != 0);
+
 	glBindVertexArray(mesh.VAO);
 	glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount);
+	glUniform1i(useTexture, GL_FALSE);
 }
 
 glm::mat4 placeOnField(const glm::vec3& position, float yawDegrees, float scale)

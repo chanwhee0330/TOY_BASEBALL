@@ -16,6 +16,7 @@ struct Mesh
 	GLuint VAO = 0;
 	GLuint VBO = 0;
 	GLsizei vertexCount = 0;
+	GLuint texture = 0; // 재질에 map_Kd가 있으면 올린 텍스처 (없으면 0)
 };
 
 bool InitBuffer(const std::filesystem::path& modelPath, Mesh& mesh);

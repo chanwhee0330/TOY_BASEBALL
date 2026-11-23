@@ -877,6 +877,7 @@ GLvoid drawScene(double now, int stance)
 	if (!runnerMoving(now) && !changingSides(now)) batter.Draw(shaderProgramID, viewProjection, now, stance, redBatting);
 	drawRunners(viewProjection, now);
 	ball.Draw(shaderProgramID, viewProjection);
+	ball.DrawTrail(shaderProgramID, viewProjection);
 	if (walkCloseup) drawSurprisedPitcher(viewProjection);
 	if (homeRun) drawHomeRunFireworks(viewProjection, runElapsed);
 	if (fieldViewBlend > 0.0f && now - scoreShownAt < scoreDisplayDuration)

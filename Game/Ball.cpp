@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include "Player.h"
 
@@ -12,10 +13,22 @@ namespace
 {
 	// ball.obj는 반지름 0.30 단위. 화면에서 잘 보이도록 선수 머리(반지름 0.32)와 같은 크기로 키운다.
 	constexpr float BALL_SCALE = PLAYER_HEAD_RADIUS * PLAYER_SCALE / 0.30f;
-	// 변화구가 홈 앞에서 아래로 꺾이는 높이 (60cm)
-	constexpr float BREAK_DROP = meters(0.6f);
+	// 변화구가 꺾이는 크기와 꺾이는 시점.
+	// 목표보다 BREAK_DROP만큼 높은 곳을 향하다가 -BREAK_DROP * s^BREAK_POWER 만큼 떨어진다.
+	// 1.8m, 4제곱이면 홈까지 60% 쯤 왔을 때 땅에서 약 1.76m로 가장 높고, 홈까지 약 1m를 뚝 떨어진다.
+	constexpr float BREAK_DROP = meters(1.8f);
+	constexpr float BREAK_POWER = 4.0f;
 	// 공이 포수 뒤 이만큼(z)까지 가면 투구를 끝낸다
 	constexpr float END_Z = 2.5f;
+	// 잔상: 공이 이만큼 움직일 때마다 위치를 남기고, 최근 TRAIL_COUNT개를 점점 작게 그린다.
+	constexpr float TRAIL_SPACING = 0.07f;
+	constexpr std::size_t TRAIL_COUNT = 9;
+	// 잔상 색은 구종과 상관없이 같다 (색으로 구종을 미리 알려 주지 않는다).
+	const glm::vec3 TRAIL_COLOR(0.78f, 0.90f, 1.00f); // 옅은 하늘색
+	// 회전 속도 (라디안/초). 실제(초당 30바퀴 이상)보다 훨씬 느리게 해야 화면에서 도는 게 보인다.
+	constexpr float FASTBALL_SPIN = -9.0f; // 백스핀
+	constexpr float BREAKING_SPIN = 14.0f; // 톱스핀 (아래로 떨어지는 쪽으로 구른다)
+	constexpr float BATTED_SPIN = -20.0f;
 	constexpr float BALL_RADIUS = BALL_SCALE * 0.30f;
 	constexpr float GRAVITY = meters(9.81f);
 	constexpr float GROUND_RESTITUTION = 0.28f;
@@ -43,6 +56,7 @@ namespace
 
 bool Ball::Init(const std::filesystem::path& modelDirectory)
 {
+	// 야구공 모델. ball.mtl의 map_Kd(ball.png) 실밥 텍스처를 입힌다.
 	return InitBuffer(modelDirectory / "ball.obj", mesh);
 }
 
@@ -69,7 +83,25 @@ void Ball::ResolveFielding(bool touchedDefense)
 void Ball::Draw(GLuint shaderProgramID, const glm::mat4& viewProjection) const
 {
 	if (!flying) return;
-	drawMesh(shaderProgramID, mesh, placeOnField(position, 0.0f, BALL_SCALE), viewProjection);
+	// 날아가는 방향(-Z → +Z)에 수직인 X축으로 굴린다.
+	const glm::mat4 model = glm::rotate(placeOnField(position, 0.0f, BALL_SCALE), spinAngle, glm::vec3(1, 0, 0));
+	drawMesh(shaderProgramID, mesh, model, viewProjection);
+}
+
+void Ball::DrawTrail(GLuint shaderProgramID, const glm::mat4& viewProjection) const
+{
+	if (!flying || batted || trail.empty()) return;
+
+	// 셰이더의 sparkColor를 쓰면 조명 없이 한 색으로 칠해진다 (홈런 불꽃과 같은 방식).
+	const GLint colorLocation = glGetUniformLocation(shaderProgramID, "sparkColor");
+	glUniform3fv(colorLocation, 1, glm::value_ptr(TRAIL_COLOR));
+	for (std::size_t index = 0; index < trail.size(); ++index)
+	{
+		// 공에 가까울수록 크고, 멀수록 작아진다.
+		const float size = 0.85f - 0.6f * static_cast<float>(index + 1) / static_cast<float>(TRAIL_COUNT);
+		drawMesh(shaderProgramID, mesh, placeOnField(trail[index], 0.0f, BALL_SCALE * size), viewProjection);
+	}
+	glUniform3f(colorLocation, 0.0f, 0.0f, 0.0f);
 }
 
 void Ball::Delete()
@@ -92,6 +124,8 @@ void Ball::Launch(const glm::vec3& from, const glm::vec3& to, float unitsPerSeco
 	clearedFence = false;
 	reportedCrossing = false;
 	plateCrossingFraction = -1.0f;
+	spinAngle = 0.0f;
+	trail.clear();
 }
 
 bool Ball::TryHit(PitchType swingType, int stance, double timingError, double timingWindow)
@@ -141,31 +175,33 @@ bool Ball::TryHit(PitchType swingType, int stance, double timingError, double ti
 	velocity = glm::vec3(glm::sin(angle) * horizontalSpeed, lift,
 		-glm::cos(angle) * horizontalSpeed);
 	batted = true;
+	trail.clear();
 	std::cout << "  " << result << ", spray angle " << glm::degrees(angle) << " deg\n";
 	return true;
 }
 
 // 직구: start → target 직선.
-// 변화구: 목표보다 drop만큼 높은 곳을 향하다가 -drop * s^3 만큼 떨어져, s = 1에서 정확히 target을 지난다.
-// s^3이라 처음에는 거의 안 떨어지고 홈 가까이에서 갑자기 꺾인다.
+// 변화구: 목표보다 drop만큼 높은 곳을 향하다가 -drop * s^BREAK_POWER 만큼 떨어져, s = 1에서 정확히 target을 지난다.
+// 높은 제곱이라 처음에는 거의 안 떨어지고 홈 가까이에서 갑자기 꺾인다.
 glm::vec3 Ball::PathPoint(float s) const
 {
 	const glm::vec3 up(0.0f, 1.0f, 0.0f);
 	if (s > 1.0f) return PathPoint(1.0f) + PathTangent(1.0f) * (s - 1.0f); // 홈을 지난 뒤에는 그 방향 그대로 간다
-	return start + (target + up * drop - start) * s - up * (drop * s * s * s);
+	return start + (target + up * drop - start) * s - up * (drop * std::pow(s, BREAK_POWER));
 }
 
 glm::vec3 Ball::PathTangent(float s) const
 {
 	const glm::vec3 up(0.0f, 1.0f, 0.0f);
 	if (s > 1.0f) s = 1.0f;
-	return (target + up * drop - start) - up * (3.0f * drop * s * s);
+	return (target + up * drop - start) - up * (BREAK_POWER * drop * std::pow(s, BREAK_POWER - 1.0f));
 }
 
 void Ball::Update(float deltaTime)
 {
 	plateCrossingFraction = -1.0f;
 	if (!flying) return;
+	spinAngle += (batted ? BATTED_SPIN : type == PitchType::Breaking ? BREAKING_SPIN : FASTBALL_SPIN) * deltaTime;
 
 	if (batted)
 	{
@@ -252,6 +288,15 @@ void Ball::Update(float deltaTime)
 	const float pathSpeed = glm::length(PathTangent(progress));
 	if (pathSpeed > 1e-5f) progress += speed * deltaTime / pathSpeed;
 	position = PathPoint(progress);
+	// 크게 떨어지는 변화구가 홈을 지난 뒤 땅속으로 들어가지 않게 바닥 위에 둔다.
+	position.y = glm::max(position.y, GroundHeight + BALL_RADIUS);
+
+	// 잔상 자리: 마지막으로 남긴 자리에서 TRAIL_SPACING 이상 멀어지면 새로 남긴다.
+	if (trail.empty() || glm::length(position - trail.front()) >= TRAIL_SPACING)
+	{
+		trail.push_front(position);
+		if (trail.size() > TRAIL_COUNT) trail.pop_back();
+	}
 
 	if (!reportedCrossing && position.z >= 0.0f)
 	{

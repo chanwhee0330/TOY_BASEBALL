@@ -4,6 +4,7 @@ in vec3 FragPos;
 in vec3 Normal;
 in vec3 fragmentColor;
 in vec3 emission;
+in vec2 uv;
 
 uniform vec3 lightPositions[4];
 uniform bool receiveBallShadow;
@@ -14,6 +15,8 @@ uniform vec3 sparkColor;
 uniform bool useShadowMap;
 uniform mat4 lightViewProjection;
 uniform sampler2DShadow shadowMap;
+uniform bool useTexture;          // 모델 재질에 map_Kd 텍스처가 있으면 켠다
+uniform sampler2D diffuseTexture; // 1번 텍스처 자리
 
 out vec4 color;
 
@@ -86,6 +89,7 @@ void main()
         if (i == 0) visibility *= stadiumVisibility();
         lighting += weights[i] * lightColor * diffuse * visibility;
     }
-    vec3 result = lighting * fragmentColor + emission;
+    vec3 surfaceColor = useTexture ? fragmentColor * texture(diffuseTexture, uv).rgb : fragmentColor;
+    vec3 result = lighting * surfaceColor + emission;
     color = vec4(result, 1.0);
 }
