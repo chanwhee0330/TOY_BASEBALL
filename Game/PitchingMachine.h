@@ -32,6 +32,13 @@ public:
 
 	// 수비하는 플레이어의 키로 바꾼다 (공수 교대 때 부른다).
 	void SetKeys(const PitchKeys& keys) { this->keys = keys; }
+	void Reset()
+	{
+		keys = PITCH_KEYS_1P;
+		aimX = 0.0f;
+		chargingKey = 0;
+		chargeTime = 0.0f;
+	}
 	// 키 입력을 읽어 조준하고, 직구·변화구 키를 놓는 순간 ball을 쏜다.
 	void Update(GLFWwindow* window, float deltaTime, Ball& ball);
 

@@ -37,6 +37,8 @@ void drawShadowCasters(const glm::mat4& viewProjection, double now, int stance);
 void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
 void drawLobby(double now);
+void drawGameResult();
+bool cursorOnPlayButton(GLFWwindow* window, const glm::vec4& button);
 
 GLint width = 1200;
 GLint height = 800;
@@ -66,9 +68,10 @@ const char* const resultModels[] = {
 Mesh scoreboardResults[std::size(resultModels)];
 constexpr std::string_view scoreCharacters = "0123456789RHEB-";
 Mesh scoreGlyphs[scoreCharacters.size()];
+constexpr int matchInnings = 3;
 struct TeamScore
 {
-	int inningRuns[3]{};
+	int inningRuns[matchInnings]{};
 	int runs = 0;
 	int hits = 0;
 	int errors = 0;
@@ -76,6 +79,14 @@ struct TeamScore
 };
 TeamScore teamScores[2]; // 빨강, 파랑
 int halfInning = 0;
+bool matchFinished = false;
+double matchFinishedAt = 0.0;
+double celebrationStartAt = 0.0;
+double resultScreenAt = 0.0;
+constexpr double gameOverDuration = 1.0;
+constexpr double celebrationDuration = 3.0;
+// 0은 마운드, 1~4는 끝내기 타격으로 도달한 루.
+int celebrationBase = -1;
 double scoreShownAt = -10.0;
 double scoreDisplayDuration = 2.0;
 constexpr double runScoreDuration = 0.5;
@@ -133,6 +144,7 @@ std::vector<BaseRunner> retiringRunners;
 double runnerStart = 0.0;
 bool resultApplied = false;
 float fieldViewBlend = 0.0f;
+constexpr float cameraTransitionTime = 0.45f;
 
 bool runnerMoving(double now)
 {
@@ -223,6 +235,16 @@ void advanceRunners(int awardedBases, double now, bool walk = false)
 		batterEntranceAt = std::max(batterEntranceAt, now + walkZoomInTime + walkFaceHoldTime + walkZoomOutTime);
 }
 
+void finishMatch(double now)
+{
+	matchFinished = true;
+	matchFinishedAt = now;
+	celebrationStartAt = celebrationBase > 0
+		? std::max(now, runnerStart + celebrationBase * secondsPerBase) : now;
+	resultScreenAt = celebrationStartAt + (celebrationBase >= 0 ? celebrationDuration : 0.0) + gameOverDuration;
+	glfwSetWindowTitle(glfwGetCurrentContext(), "TOY BASEBALL - Final score");
+}
+
 void recordOut(double now)
 {
 	if (++countByRow[2] == 3)
@@ -230,9 +252,20 @@ void recordOut(double now)
 		countByRow[2] = 0;
 		retiringRunners = baseRunners;
 		baseRunners.clear();
+		++halfInning;
+		if (halfInning == matchInnings * 2 - 1 && teamScores[0].runs > teamScores[1].runs)
+		{
+			celebrationBase = 0;
+			finishMatch(now);
+			return;
+		}
+		if (halfInning == matchInnings * 2)
+		{
+			finishMatch(now);
+			return;
+		}
 		changeStart = now;
 		patrolPause += changeDuration;
-		++halfInning;
 		scoreShownAt = now;
 		scoreDisplayDuration = 2.0;
 		redBatting = !redBatting;
@@ -253,18 +286,37 @@ TeamScore& battingScore()
 
 void recordRuns(double now)
 {
+	TeamScore& score = battingScore();
+	const int inning = halfInning / 2;
+	const bool finalHomeAtBat = redBatting && halfInning == matchInnings * 2 - 1;
 	for (BaseRunner& runner : baseRunners)
 	{
 		if (runner.destination != 4 || runner.scored
 			|| now - runnerStart < (4 - runner.startBase) * secondsPerBase) continue;
 		runner.scored = true;
-		TeamScore& score = battingScore();
 		++score.runs;
-		const int inning = halfInning / 2;
-		if (inning < 3) ++score.inningRuns[inning];
+		++score.inningRuns[inning];
 		scoreShownAt = now;
 		scoreDisplayDuration = runScoreDisplayDuration;
 		lastRunAt = now;
+		if (finalHomeAtBat && score.runs > teamScores[1].runs)
+		{
+			if (displayedResult >= 1 && displayedResult <= 4)
+				celebrationBase = displayedResult;
+			// 끝내기 홈런은 아직 도착하지 않은 주자와 타자의 득점도 모두 인정된다.
+			if (displayedResult == 4)
+			{
+				for (BaseRunner& remaining : baseRunners)
+				{
+					if (remaining.destination != 4 || remaining.scored) continue;
+					remaining.scored = true;
+					++score.runs;
+					++score.inningRuns[inning];
+				}
+			}
+			finishMatch(now);
+			return;
+		}
 	}
 }
 
@@ -279,16 +331,22 @@ void drawRunningFigure(const glm::mat4& viewProjection, bool red, glm::vec3 posi
 	drawMesh(shaderProgramID, red ? redRunner : runner, model, viewProjection);
 }
 
+glm::vec3 runnerPosition(const BaseRunner& runner, double elapsed)
+{
+	const float progress = static_cast<float>(std::min(runner.startBase + elapsed / secondsPerBase,
+		static_cast<double>(runner.destination)));
+	const int leg = std::min(static_cast<int>(progress), runner.destination - 1);
+	return glm::mix(bases[leg], bases[leg + 1], progress - leg);
+}
+
 void drawRunner(const glm::mat4& viewProjection, double now, const BaseRunner& baseRunner)
 {
-	const int runnerDestination = baseRunner.destination;
 	const double elapsed = now - runnerStart;
-	const bool moving = elapsed < (runnerDestination - baseRunner.startBase) * secondsPerBase;
-	if (runnerDestination == 4 && !moving) return;
-	const float progress = static_cast<float>(std::min(baseRunner.startBase + elapsed / secondsPerBase,
-		static_cast<double>(runnerDestination)));
-	const int leg = std::min(static_cast<int>(progress), runnerDestination - 1);
-	const glm::vec3 position = glm::mix(bases[leg], bases[leg + 1], progress - leg);
+	const bool moving = elapsed < (baseRunner.destination - baseRunner.startBase) * secondsPerBase;
+	if (baseRunner.destination == 4 && !moving) return;
+	const glm::vec3 position = runnerPosition(baseRunner, elapsed);
+	const int leg = std::min(baseRunner.startBase + static_cast<int>(elapsed / secondsPerBase),
+		baseRunner.destination - 1);
 	drawRunningFigure(viewProjection, redBatting, position, bases[leg + 1] - bases[leg], elapsed, moving);
 }
 
@@ -345,6 +403,50 @@ glm::vec3 dugoutEntrance(bool red)
 glm::vec3 onDeckCircle(bool red)
 {
 	return {red ? -4.0f : 4.0f, 0.02f, -0.5f};
+}
+
+void drawHomeCelebration(const glm::mat4& viewProjection, double now)
+{
+	const bool onMound = celebrationBase == 0;
+	const glm::vec3 center = onMound ? pitcher.Position() : bases[celebrationBase];
+	const float elapsed = static_cast<float>(now - celebrationStartAt);
+	const double playElapsed = celebrationStartAt - runnerStart;
+	const int lineupSize = onMound ? 1 + static_cast<int>(std::size(fielderPatrols)) : 9;
+	for (int player = 0; player < lineupSize; ++player)
+	{
+		const float angle = glm::two_pi<float>() * (player - 1) / (lineupSize - 1);
+		const glm::vec3 radial(std::sin(angle), 0.0f, std::cos(angle));
+		const glm::vec3 destination = player == 0 ? center : center + radial * 1.9f;
+		glm::vec3 start = dugoutEntrance(true) + glm::vec3(0, 0, 0.32f * (player - 2));
+		if (onMound)
+		{
+			if (player == 0)
+				start = pitcher.Position();
+			else
+				start = getFielderPose(fielderPatrols[player - 1], matchFinishedAt).position;
+		}
+		else if (player == 0)
+			start = runnerPosition(baseRunners.back(), playElapsed);
+		else if (static_cast<size_t>(player) < baseRunners.size())
+			start = runnerPosition(baseRunners[player - 1], playElapsed);
+		else if (static_cast<size_t>(player) == baseRunners.size())
+			start = onDeckCircle(true);
+
+		const float runTime = player == 0 ? 0.65f : 1.0f + 0.075f * player;
+		const float travel = glm::clamp(elapsed / runTime, 0.0f, 1.0f);
+		if (travel < 1.0f && glm::distance(start, destination) > 0.01f)
+		{
+			drawRunningFigure(viewProjection, true, glm::mix(start, destination, travel),
+				destination - start, elapsed, true);
+			continue;
+		}
+		const float cheerTime = std::max(0.0f, elapsed - runTime);
+		const float jump = std::abs(std::sin(cheerTime * 7.5f));
+		const float yaw = player == 0 ? 15.0f : glm::degrees(std::atan2(-radial.x, -radial.z));
+		const auto pose = placeOnField(destination + glm::vec3(0, jump * 0.62f, 0),
+			yaw + 14.0f * std::sin(cheerTime * 7.5f), PLAYER_SCALE);
+		drawMesh(shaderProgramID, redRunner, pose, viewProjection);
+	}
 }
 
 bool batterEntering(double now)
@@ -603,6 +705,18 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 		const float deltaTime = static_cast<float>((std::min)(now - lastTime, 0.05)); // Windows.h의 min 매크로를 피하려고 괄호로 감싼다
 		lastTime = now;
 
+		if (!matchFinished && !inLobby && !choosingTeams) recordRuns(now);
+		if (matchFinished)
+		{
+			const double celebration = celebrationBase >= 0 ? celebrationDuration : 0.0;
+			if (now < resultScreenAt)
+				drawScene(std::min(now, celebrationStartAt + celebration), 0);
+			else
+				drawGameResult();
+			glfwSwapBuffers(window);
+			glfwPollEvents();
+			continue;
+		}
 		if (inLobby)
 		{
 			drawLobby(now);
@@ -618,7 +732,6 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 			continue;
 		}
 
-		recordRuns(now);
 		const bool wasInFlight = ball.InFlight();
 		if (!runnerMoving(now) && !changingSides(now) && !showingWalkCloseup(now) && !batterEntering(now)
 			&& now - lastRunAt >= runScoreDuration)
@@ -676,7 +789,6 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 		}
 		const bool showField = (ball.WasBatted() && ball.InFlight()) || runnerMoving(now)
 			|| changingSides(now) || showingWalkCloseup(now) || batterEntering(now) || now - lastRunAt < runScoreDisplayDuration;
-		constexpr float cameraTransitionTime = 0.45f;
 		const float cameraStep = deltaTime / cameraTransitionTime;
 		fieldViewBlend = glm::clamp(fieldViewBlend + (showField ? cameraStep : -cameraStep), 0.0f, 1.0f);
 		drawScene(now, stance);
@@ -817,10 +929,15 @@ bool initShadowMap()
 void drawShadowCasters(const glm::mat4& viewProjection, double now, int stance)
 {
 	drawMesh(shaderProgramID, stadium, glm::mat4(1.0f), viewProjection);
-	drawFielders(viewProjection, now);
+	if (celebrationBase != 0) drawFielders(viewProjection, now);
 	if (!showingWalkCloseup(now)) pitchingMachine.Draw(shaderProgramID, viewProjection);
-	drawBatterLineup(viewProjection, now, stance);
-	drawRunners(viewProjection, now);
+	if (celebrationBase >= 0 && now >= celebrationStartAt)
+		drawHomeCelebration(viewProjection, now);
+	else
+	{
+		drawBatterLineup(viewProjection, now, stance);
+		drawRunners(viewProjection, now);
+	}
 }
 
 void drawScoreText(std::string_view label, glm::vec3 center, float size, const glm::mat4& viewProjection)
@@ -889,6 +1006,124 @@ void drawScoreboard(const glm::mat4& viewProjection)
 	}
 }
 
+float resultScreenScale()
+{
+	return std::min(width / 960.0f, height / 560.0f);
+}
+
+constexpr glm::vec4 resultMenuButton(-74.0f, 6.0f, 148.0f, 32.0f);
+
+glm::vec4 resultMenuBounds()
+{
+	const float scale = resultScreenScale();
+	return {width * 0.5f + resultMenuButton.x * scale,
+		height * 0.5f + (resultMenuButton.y - 280.0f) * scale,
+		resultMenuButton.z * scale, resultMenuButton.w * scale};
+}
+
+void drawGameResult()
+{
+	glfwGetFramebufferSize(glfwGetCurrentContext(), &width, &height);
+	if (width <= 0 || height <= 0) return;
+
+	glViewport(0, 0, width, height);
+	glClearColor(0.07f, 0.10f, 0.15f, 1.0f);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	glUseProgram(shaderProgramID);
+	glDisable(GL_DEPTH_TEST);
+	glUniform1i(glGetUniformLocation(shaderProgramID, "depthPass"), GL_FALSE);
+	glUniform1i(glGetUniformLocation(shaderProgramID, "solidTriangle"), GL_FALSE);
+	glUniform1i(glGetUniformLocation(shaderProgramID, "useShadowMap"), GL_FALSE);
+	glUniform1i(glGetUniformLocation(shaderProgramID, "receiveBallShadow"), GL_FALSE);
+	const GLint colorLocation = glGetUniformLocation(shaderProgramID, "sparkColor");
+	const GLint unlitLocation = glGetUniformLocation(shaderProgramID, "unlit");
+
+	const float scale = resultScreenScale();
+	const float halfWidth = width * 0.5f / scale;
+	const float halfHeight = height * 0.5f / scale;
+	const auto screen = glm::ortho(-halfWidth, halfWidth, 280.0f - halfHeight,
+		280.0f + halfHeight, -10.0f, 10.0f);
+	const auto rect = [&](float x, float y, float w, float h, const glm::vec3& color)
+	{
+		glUniform3fv(colorLocation, 1, glm::value_ptr(color));
+		const auto model = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(x, y, 0)),
+			glm::vec3(w, h, 1));
+		drawMesh(shaderProgramID, uiQuad, model, screen);
+	};
+	const auto logo = [&](int side, float x, float y, float size)
+	{
+		glUniform3f(colorLocation, 0, 0, 0);
+		drawTeamLogo(side, {x, y, 0}, size, screen);
+	};
+	const auto pixelLabel = [&](const std::string_view* label, float centerX, float centerY,
+		float pixel, const glm::vec3& color)
+	{
+		const float labelX = centerX - label[0].size() * pixel * 0.5f;
+		for (int row = 0; row < 5; ++row)
+			for (size_t col = 0; col < label[row].size(); ++col)
+				if (label[row][col] == '#')
+					rect(labelX + col * pixel, centerY + (1.5f - row) * pixel, pixel, pixel, color);
+	};
+
+	// 상태 표시는 전광판 숫자와 같은 픽셀 모양으로 그린다.
+	constexpr std::string_view win[] = {"#...# ### #...#", "#...# .#. ##..#", "#.#.# .#. #.#.#",
+		"#.#.# .#. #..##", ".#.#. ### #...#"};
+	constexpr std::string_view lose[] = {"#.. .#. .## ###", "#.. #.# #.. #..", "#.. #.# .#. ##.",
+		"#.. #.# ..# #..", "### .#. ##. ###"};
+	constexpr std::string_view draw[] = {"##. ##. .#. #...#", "#.# #.# #.# #...#", "#.# ##. ### #.#.#",
+		"#.# #.# #.# #.#.#", "##. #.# #.# .#.#."};
+	const bool tied = teamScores[0].runs == teamScores[1].runs;
+	for (int row = 0; row < 2; ++row)
+	{
+		const int side = 1 - row;
+		const float x = -432.0f + row * 444.0f;
+		const bool won = teamScores[side].runs > teamScores[1 - side].runs;
+		const glm::vec3 status = tied ? glm::vec3(0.84f, 0.87f, 0.92f)
+			: won ? glm::vec3(0.46f, 0.88f, 0.63f) : glm::vec3(1.0f, 0.59f, 0.57f);
+		rect(x, 316, 420, 200, {0.12f, 0.17f, 0.24f});
+		rect(x, 316, 420, 4, status);
+		logo(side, x + 115, 418, 168);
+		pixelLabel(tied ? draw : won ? win : lose, x + 298.0f, 422.5f, 9.0f, status);
+	}
+
+	rect(-432, 44, 864, 244, {0.12f, 0.17f, 0.24f});
+	rect(-432, 226, 864, 62, {0.17f, 0.23f, 0.31f});
+	rect(-432, 48, 864, 86, {0.10f, 0.14f, 0.20f});
+	rect(-5, 48, 104, 240, {0.21f, 0.29f, 0.37f});
+	rect(-432, 134, 864, 2, {0.24f, 0.31f, 0.40f});
+	logo(1, -367, 181, 70);
+	logo(0, -367, 91, 70);
+
+	glUniform1i(unlitLocation, GL_TRUE);
+	constexpr std::string_view headings = "123RHEB";
+	for (int column = 0; column < 7; ++column)
+	{
+		const float x = -265.0f + 104.0f * column;
+		glUniform3f(colorLocation, 0.77f, 0.83f, 0.90f);
+		drawScoreText(headings.substr(column, 1), {x, 245, 0}, 24, screen);
+		for (int row = 0; row < 2; ++row)
+		{
+			const TeamScore& score = teamScores[1 - row];
+			const int values[] = {score.inningRuns[0], score.inningRuns[1], score.inningRuns[2],
+				score.runs, score.hits, score.errors, score.walks};
+			const std::string value = std::to_string(values[column]);
+			const float size = std::min(34.0f, 88.0f / (0.79f * value.size()));
+			glUniform3f(colorLocation, 0.96f, 0.97f, 1.0f);
+			drawScoreText(value, {x, 181.0f - row * 90.0f - size * 0.5f, 0}, size, screen);
+		}
+	}
+	const bool hovered = cursorOnPlayButton(glfwGetCurrentContext(), resultMenuBounds());
+	rect(resultMenuButton.x, resultMenuButton.y, resultMenuButton.z, resultMenuButton.w,
+		hovered ? glm::vec3(0.27f, 0.37f, 0.49f) : glm::vec3(0.19f, 0.27f, 0.37f));
+	constexpr std::string_view menu[] = {"#...# ### #...# #.#", "##.## #.. ##..# #.#",
+		"#.#.# ##. #.#.# #.#", "#...# #.. #..## #.#", "#...# ### #...# ###"};
+	pixelLabel(menu, 0, resultMenuButton.y + resultMenuButton.w * 0.5f, 3.0f, {0.96f, 0.97f, 1.0f});
+	glUniform3f(colorLocation, 0, 0, 0);
+	glUniform1i(unlitLocation, GL_FALSE);
+	glEnable(GL_DEPTH_TEST);
+	glBindVertexArray(0);
+}
+
 void drawBroadcastScore(const bool (&occupiedBases)[3], bool showInningChange)
 {
 	const float screenWidth = static_cast<float>(width), screenHeight = static_cast<float>(height);
@@ -927,9 +1162,27 @@ void drawBroadcastScore(const bool (&occupiedBases)[3], bool showInningChange)
 	if (showInningChange)
 	{
 		const float x = screenWidth / scale * 0.5f, y = screenHeight / scale * 0.66f;
-		block(x, y, 100, 42, navy);
-		block(x, y + 20, 100, 2, gold);
-		inning(x - 10, y, 24);
+		const float bannerWidth = matchFinished ? 160.0f : 100.0f;
+		block(x, y, bannerWidth, 42, navy);
+		block(x, y + 20, bannerWidth, 2, gold);
+		if (matchFinished)
+		{
+			constexpr std::string_view gameOver[] = {
+				".##. .##. #...# ####    .##. #...# #### ###.",
+				"#... #..# ##.## #...    #..# #...# #... #..#",
+				"#.## #### #.#.# ###.    #..# #...# ###. ###.",
+				"#..# #..# #...# #...    #..# .#.#. #... #.#.",
+				".##. #..# #...# ####    .##. ..#.. #### #..#"
+			};
+			constexpr float pixel = 3.0f;
+			const float leftEdge = x - (gameOver[0].size() - 1) * pixel * 0.5f;
+			for (int row = 0; row < 5; ++row)
+				for (size_t col = 0; col < gameOver[row].size(); ++col)
+					if (gameOver[row][col] == '#')
+						block(leftEdge + col * pixel, y + (2 - row) * pixel, pixel, pixel, cream);
+		}
+		else
+			inning(x - 10, y, 24);
 		glUniform3f(colorLocation, 0.0f, 0.0f, 0.0f);
 		glEnable(GL_DEPTH_TEST);
 		return;
@@ -1010,12 +1263,14 @@ GLvoid drawScene(double now, int stance)
 
 	// 홈플레이트 바로 뒤 낮은 곳에서 2루 쪽을 내려다본다.
 	// 타자와 홈이 화면 아래에 크게, 1·3루가 화면 가운데쯤, 외야 펜스가 화면 위 끝에 온다.
-	const float cameraBlend = glm::smoothstep(0.0f, 1.0f, fieldViewBlend);
+	const bool celebrating = celebrationBase >= 0;
+	const float celebrationCameraStep = celebrating ? static_cast<float>(now - matchFinishedAt) / cameraTransitionTime : 0.0f;
+	const float cameraBlend = glm::smoothstep(0.0f, 1.0f, fieldViewBlend + celebrationCameraStep);
 	glm::vec3 eye = glm::mix(glm::vec3(0, 1.5f, 2), glm::vec3(0, 8.75f, 8.25f), cameraBlend);
 	glm::vec3 target = glm::mix(glm::vec3(0, 0, -5), glm::vec3(0, 0, -13.5f), cameraBlend);
 	const float runElapsed = static_cast<float>(now - runnerStart);
-	const bool homeRun = displayedResult == 4 && runnerMoving(now);
-	const bool walkCloseup = showingWalkCloseup(now);
+	const bool homeRun = !celebrating && displayedResult == 4 && runnerMoving(now);
+	const bool walkCloseup = !celebrating && showingWalkCloseup(now);
 	float nearPlane = 1.0f;
 	float zoom = 0.0f;
 	if (walkCloseup)
@@ -1042,7 +1297,9 @@ GLvoid drawScene(double now, int stance)
 	}
 	const glm::mat4 view = glm::lookAt(eye, target, glm::vec3(0, 1, 0));
 	const float aspect = static_cast<float>(width) / static_cast<float>(height);
-	const float baseFov = glm::radians(glm::mix(54.0f, 17.0f, zoom));
+	// 홈플레이트 앞에 모인 선수도 타격 후 구도 안에 들어오게 세로 화각을 넓힌다.
+	const float fieldFov = celebrationBase == 4 ? glm::mix(54.0f, 66.0f, cameraBlend) : 54.0f;
+	const float baseFov = glm::radians(glm::mix(fieldFov, 17.0f, zoom));
 	// 기본 창(3:2)보다 좁아지면 세로 시야를 넓혀 1·3루가 화면 밖으로 나가지 않게 한다.
 	const float minAspect = 1.5f;
 	const float fov = aspect < minAspect ? 2.0f * std::atan(std::tan(baseFov / 2) * minAspect / aspect) : baseFov;
@@ -1092,15 +1349,20 @@ GLvoid drawScene(double now, int stance)
 				glm::mat4(1.0f), viewProjection);
 		}
 	}
-	drawFielders(viewProjection, now);
+	if (celebrationBase != 0) drawFielders(viewProjection, now);
 	if (!walkCloseup) pitchingMachine.Draw(shaderProgramID, viewProjection);
-	drawBatterLineup(viewProjection, now, stance);
-	drawRunners(viewProjection, now);
+	if (celebrating && now >= celebrationStartAt)
+		drawHomeCelebration(viewProjection, now);
+	else
+	{
+		drawBatterLineup(viewProjection, now, stance);
+		drawRunners(viewProjection, now);
+	}
 	ball.Draw(shaderProgramID, viewProjection);
 	ball.DrawTrail(shaderProgramID, viewProjection);
 	if (walkCloseup) drawSurprisedPitcher(viewProjection);
 	if (homeRun) drawHomeRunFireworks(viewProjection, runElapsed);
-	if (now < openingUntil && lobbyPlayLabel != 0)
+	if (!matchFinished && now < openingUntil && lobbyPlayLabel != 0)
 	{
 		const float bannerWidth = std::min({width * 0.78f, height * 1.7f, 760.0f});
 		const float bannerHeight = bannerWidth * 0.24f;
@@ -1134,11 +1396,12 @@ GLvoid drawScene(double now, int stance)
 		drawTeamLogo(1, {centerX + logoHeight * 0.74f, matchupY, 0.0f}, logoHeight, screen);
 		glEnable(GL_DEPTH_TEST);
 	}
-	if (fieldViewBlend > 0.0f && now - scoreShownAt < scoreDisplayDuration)
+	const bool showGameOver = matchFinished && (!celebrating || now >= celebrationStartAt + celebrationDuration);
+	if (showGameOver || (!matchFinished && fieldViewBlend > 0.0f && now - scoreShownAt < scoreDisplayDuration))
 	{
 		const glm::mat4 hudProjection = glm::ortho(-aspect, aspect, -1.0f, 1.0f);
-		const std::string score = std::to_string(teamScores[0].runs) + " - "
-			+ std::to_string(teamScores[1].runs);
+		const std::string score = std::to_string(teamScores[1].runs) + " - "
+			+ std::to_string(teamScores[0].runs);
 		constexpr float logoHeightScale = 1.35f;
 		constexpr float logoGapScale = 0.30f;
 		const float scoreWidthScale = 0.79f * score.size() - 0.15f;
@@ -1148,14 +1411,14 @@ GLvoid drawScene(double now, int stance)
 		const float logoX = (scoreWidthScale * 0.5f + logoGapScale + logoWidthScale * 0.5f) * size;
 		glDisable(GL_DEPTH_TEST);
 		drawScoreText(score, {0.0f, -size * 0.5f, 0.0f}, size, hudProjection);
-		drawTeamLogo(0, {-logoX, 0.0f, 0.0f}, logoHeightScale * size, hudProjection);
-		drawTeamLogo(1, {logoX, 0.0f, 0.0f}, logoHeightScale * size, hudProjection);
+		drawTeamLogo(1, {-logoX, 0.0f, 0.0f}, logoHeightScale * size, hudProjection);
+		drawTeamLogo(0, {logoX, 0.0f, 0.0f}, logoHeightScale * size, hudProjection);
 		glEnable(GL_DEPTH_TEST);
-		if (changingSides(now))
+		if (showGameOver || changingSides(now))
 			drawBroadcastScore(occupiedBases, true);
 	}
 
-	if (now >= openingUntil && !changingSides(now))
+	if (!matchFinished && now >= openingUntil && !changingSides(now))
 		drawBroadcastScore(occupiedBases, false);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindVertexArray(0);
@@ -1166,22 +1429,45 @@ void openTeamSelect()
 	inLobby = false;
 	choosingTeams = teamSelectionAvailable;
 	if (choosingTeams)
-		std::cout << "Choose teams: 1P A/D, 2P Left/Right, Enter to start" << std::endl;
+		std::cout << "Choose teams: 1P A/D, 2P Left/Right, Enter to start, 1-3 to choose an inning\n"
+			<< "Debug starts: 4 = top 3rd, two outs, home leads 1-0; 5 = bottom 3rd, tied, bases loaded\n";
 }
 
-void startMatch()
+void startMatch(int menuNumber = 1)
 {
 	if (teamChoice[0] == teamChoice[1]) return;
 	applyTeamUniforms();
+	const int startingInning = std::min(menuNumber, matchInnings);
+	halfInning = (startingInning - 1) * 2;
+	inLobby = false;
 	choosingTeams = false;
 	const double now = glfwGetTime();
-	// 교대 연출 중 새 선수들이 나오는 구간만 개막에 사용한다.
-	changeStart = now - changeLeadIn - changeRunTime;
-	openingUntil = changeStart + changeDuration;
-	patrolPause += changeRunTime;
-	fieldViewBlend = 1.0f;
-	std::cout << "1P: " << teams[teamChoice[0]].name << " (home), 2P: "
-		<< teams[teamChoice[1]].name << " (away)" << std::endl;
+	if (menuNumber == 4)
+	{
+		countByRow[2] = 2;
+		teamScores[0].inningRuns[0] = 1;
+		teamScores[0].runs = 1;
+	}
+	else if (menuNumber == 5)
+	{
+		++halfInning;
+		redBatting = true;
+		pitchingMachine.SetKeys(PITCH_KEYS_2P);
+		baseRunners = {{1, 1}, {2, 2}, {3, 3}};
+		runnerStart = now - 4 * secondsPerBase;
+		glfwSetWindowTitle(glfwGetCurrentContext(), "TOY BASEBALL - Red batting");
+	}
+	else
+	{
+		// 교대 연출 중 새 선수들이 나오는 구간만 개막에 사용한다.
+		changeStart = now - changeLeadIn - changeRunTime;
+		openingUntil = changeStart + changeDuration;
+		patrolPause += changeRunTime;
+		fieldViewBlend = 1.0f;
+	}
+	if (teams.size() >= 2)
+		std::cout << "1P: " << teams[teamChoice[0]].name << " (home), 2P: "
+			<< teams[teamChoice[1]].name << " (away)" << std::endl;
 }
 
 glm::vec4 teamPlayRect(float screenWidth, float screenHeight)
@@ -1209,11 +1495,45 @@ bool cursorOnPlayButton(GLFWwindow* window, const glm::vec4& button)
 	return x >= button.x && x <= button.x + button.z && y >= button.y && y <= button.y + button.w;
 }
 
+void returnToLobby(GLFWwindow* window)
+{
+	inLobby = true;
+	choosingTeams = false;
+	matchFinished = false;
+	celebrationBase = -1;
+	halfInning = 0;
+	for (TeamScore& score : teamScores) score = {};
+	for (int& count : countByRow) count = 0;
+	redBatting = false;
+	swungAtPitch = false;
+	resultApplied = false;
+	displayedResult = -1;
+	baseRunners.clear();
+	retiringRunners.clear();
+	changeStart = -changeDuration;
+	openingUntil = 0.0;
+	batterEntranceAt = -batterEntranceDuration;
+	scoreShownAt = lastRunAt = -10.0;
+	patrolPause = 0.0;
+	fieldViewBlend = 0.0f;
+	batter.ResetSwing();
+	pitchingMachine.Reset();
+	ball.Reset();
+	glfwSetWindowTitle(window, "TOY BASEBALL");
+}
+
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int)
 {
-	if ((!inLobby && !choosingTeams) || button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) return;
+	if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) return;
+	if (!matchFinished && !inLobby && !choosingTeams) return;
 	glfwGetFramebufferSize(window, &width, &height);
 	if (width <= 0 || height <= 0) return;
+	if (matchFinished)
+	{
+		if (glfwGetTime() >= resultScreenAt && cursorOnPlayButton(window, resultMenuBounds()))
+			returnToLobby(window);
+		return;
+	}
 	const float screenWidth = static_cast<float>(width), screenHeight = static_cast<float>(height);
 	const glm::vec4 bounds = inLobby ? lobbyPlayRect(screenWidth, screenHeight) : teamPlayRect(screenWidth, screenHeight);
 	if (!cursorOnPlayButton(window, bounds)) return;
@@ -1374,9 +1694,15 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
 		return;
 	}
+	if (matchFinished) return;
+	int menuNumber = 0;
+	if (key >= GLFW_KEY_1 && key <= GLFW_KEY_5) menuNumber = key - GLFW_KEY_1 + 1;
+	if (key >= GLFW_KEY_KP_1 && key <= GLFW_KEY_KP_5) menuNumber = key - GLFW_KEY_KP_1 + 1;
 	if (inLobby)
 	{
-		if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE)
+		if (menuNumber != 0)
+			startMatch(menuNumber);
+		else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE)
 			openTeamSelect();
 		return;
 	}
@@ -1388,7 +1714,9 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 		if (key == GLFW_KEY_D) teamChoice[0] = (teamChoice[0] + 1) % count;
 		if (key == GLFW_KEY_LEFT) teamChoice[1] = (teamChoice[1] + count - 1) % count;
 		if (key == GLFW_KEY_RIGHT) teamChoice[1] = (teamChoice[1] + 1) % count;
-		if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE)
+		if (menuNumber != 0)
+			startMatch(menuNumber);
+		else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE)
 			startMatch();
 		applyTeamUniforms();
 		return;

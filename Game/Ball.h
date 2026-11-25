@@ -24,6 +24,14 @@ public:
 	// 투구 중인 공 뒤에 남는 잔상 (구종과 상관없이 같은 색). 그림자 패스에서는 그리지 않는다.
 	void DrawTrail(GLuint shaderProgramID, const glm::mat4& viewProjection) const;
 	void Delete();
+	void Reset()
+	{
+		flying = false;
+		batted = false;
+		basesAwarded = -1;
+		plateCrossingFraction = -1.0f;
+		trail.clear();
+	}
 
 	// start에서 target(홈플레이트 위 통과점)으로 speed(단위/초)만큼 빠르게 던진다.
 	void Launch(const glm::vec3& start, const glm::vec3& target, float speed, PitchType type);
