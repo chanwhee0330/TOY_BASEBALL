@@ -1,0 +1,10 @@
+newmtl oak
+Kd 0.61 0.34 0.16
+newmtl oak_light
+Kd 0.66 0.39 0.20
+newmtl oak_dark
+Kd 0.53 0.28 0.13
+newmtl edge
+Kd 0.38 0.18 0.09
+newmtl floor
+Kd 0.16 0.22 0.28

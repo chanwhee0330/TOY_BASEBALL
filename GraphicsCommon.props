@@ -31,6 +31,7 @@
     <GraphicsRuntimeFile Include="$(GraphicsDependencyRoot)bin\$(Platform)\glew32.dll;$(GraphicsDependencyRoot)bin\$(Platform)\glfw3.dll" />
     <GraphicsRuntimeFile Include="$(GraphicsProjectRoot)Game\*.glsl" />
     <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\stadium.obj;$(GraphicsProjectRoot)Assets\Models\stadium.mtl" />
+    <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\lobby_table.obj;$(GraphicsProjectRoot)Assets\Models\lobby_table.mtl" />
     <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\result_*.obj;$(GraphicsProjectRoot)Assets\Models\result_text.mtl" />
     <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\scoreboard_base_*.obj;$(GraphicsProjectRoot)Assets\Models\scoreboard_base.mtl" />
     <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\count_*.obj;$(GraphicsProjectRoot)Assets\Models\count_*.mtl" />

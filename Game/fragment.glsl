@@ -12,6 +12,7 @@ uniform vec3 ballPosition;
 uniform float ballRadius;
 uniform bool depthPass;
 uniform vec3 sparkColor;
+uniform bool solidTriangle;
 uniform bool useShadowMap;
 uniform mat4 lightViewProjection;
 uniform sampler2DShadow shadowMap;
@@ -72,6 +73,8 @@ void main()
     }
     if (any(greaterThan(sparkColor, vec3(0.0))))
     {
+        if (solidTriangle && abs(uv.x - 0.5) > (1.0 - uv.y) * 0.5)
+            discard;
         color = vec4(sparkColor, 1.0);
         return;
     }
