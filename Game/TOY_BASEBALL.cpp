@@ -24,6 +24,8 @@
 #include "Pitcher.h"
 #include "PitchingMachine.h"
 #include "Player.h"
+#include "Teams.h"
+#include "Texture.h"
 
 //--- 셰이더, 출력 함수
 std::string filetobuf(const std::filesystem::path& filePath);
@@ -37,6 +39,16 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
 GLint width = 1200;
 GLint height = 800;
 GLuint shaderProgramID = 0;
+
+//--- 팀 선택 (제안서: 타이틀 화면에서 팀을 고른다)
+// 1P는 빨강 쪽(먼저 수비하는 홈 팀)이라 홈 유니폼, 2P는 파랑 쪽(먼저 공격하는 원정 팀)이라 원정 유니폼을 입는다.
+std::vector<Team> teams;
+bool choosingTeams = false;
+int teamChoice[2] = {0, 1}; // 1P, 2P가 고른 팀 번호
+Mesh uiQuad;
+GLuint uiTitle = 0, uiHelp = 0, uiLabel1P = 0, uiLabel2P = 0;
+void drawTeamSelect();
+void applyTeamUniforms();
 Mesh stadium;
 const char* const resultModels[] = {
 	"result_out.obj", "result_single.obj", "result_double.obj", "result_triple.obj", "result_home_run.obj",
@@ -470,7 +482,8 @@ int main()
 		|| !pitcher.Init(modelDirectory)
 		|| !pitchingMachine.Init(modelDirectory)
 		|| !batter.Init(modelDirectory)
-		|| !ball.Init(modelDirectory))
+		|| !ball.Init(modelDirectory)
+		|| !InitQuad(uiQuad))
 	{
 		DeleteBuffer(stadium);
 		for (Mesh& result : scoreboardResults) DeleteBuffer(result);
@@ -491,6 +504,20 @@ int main()
 		glfwDestroyWindow(window);
 		glfwTerminate();
 		return EXIT_FAILURE;
+	}
+
+	// 팀 텍스처가 두 팀 이상 있으면 팀 선택 화면부터 시작한다. 없으면 원래 팀 색으로 바로 경기한다.
+	const auto textureDirectory = programDirectory / "Assets" / "Textures";
+	teams = LoadTeams(textureDirectory);
+	uiTitle = LoadTexture(textureDirectory / "ui_title.png");
+	uiHelp = LoadTexture(textureDirectory / "ui_help.png");
+	uiLabel1P = LoadTexture(textureDirectory / "ui_label_1p.png");
+	uiLabel2P = LoadTexture(textureDirectory / "ui_label_2p.png");
+	choosingTeams = teams.size() >= 2 && uiTitle != 0 && uiHelp != 0 && uiLabel1P != 0 && uiLabel2P != 0;
+	if (choosingTeams)
+	{
+		applyTeamUniforms();
+		std::cout << "Choose teams: 1P A/D, 2P Left/Right, Enter to start\n";
 	}
 
 	glEnable(GL_DEPTH_TEST);
@@ -514,6 +541,15 @@ int main()
 		const double now = glfwGetTime();
 		const float deltaTime = static_cast<float>((std::min)(now - lastTime, 0.05)); // Windows.h의 min 매크로를 피하려고 괄호로 감싼다
 		lastTime = now;
+
+		if (choosingTeams)
+		{
+			drawScene(now, 0);
+			drawTeamSelect();
+			glfwSwapBuffers(window);
+			glfwPollEvents();
+			continue;
+		}
 
 		recordRuns(now);
 		const bool wasInFlight = ball.InFlight();
@@ -596,6 +632,10 @@ int main()
 	pitchingMachine.Delete();
 	batter.Delete();
 	ball.Delete();
+	DeleteBuffer(uiQuad);
+	DeleteTeams(teams);
+	for (GLuint* texture : {&uiTitle, &uiHelp, &uiLabel1P, &uiLabel2P})
+		if (*texture != 0) glDeleteTextures(1, texture);
 	glDeleteFramebuffers(1, &shadowFramebuffer);
 	glDeleteTextures(1, &shadowDepthTexture);
 	glDeleteProgram(shaderProgramID);
@@ -903,6 +943,23 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 	{
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
 	}
+	if (choosingTeams)
+	{
+		// 1P: A/D, 2P: ←/→ 로 팀을 바꾸고, 서로 다른 팀일 때 Enter(또는 Space)로 시작한다.
+		const int count = static_cast<int>(teams.size());
+		if (key == GLFW_KEY_A) teamChoice[0] = (teamChoice[0] + count - 1) % count;
+		if (key == GLFW_KEY_D) teamChoice[0] = (teamChoice[0] + 1) % count;
+		if (key == GLFW_KEY_LEFT) teamChoice[1] = (teamChoice[1] + count - 1) % count;
+		if (key == GLFW_KEY_RIGHT) teamChoice[1] = (teamChoice[1] + 1) % count;
+		if ((key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE)
+			&& teamChoice[0] != teamChoice[1])
+		{
+			choosingTeams = false;
+			std::cout << "1P: " << teams[teamChoice[0]].name << " (home), 2P: " << teams[teamChoice[1]].name << " (away)\n";
+		}
+		applyTeamUniforms();
+		return;
+	}
 	if (changingSides(glfwGetTime())) return;
 	const PitchKeys& battingKeys = redBatting ? PITCH_KEYS_1P : PITCH_KEYS_2P;
 	if (key == battingKeys.fastball || key == battingKeys.breaking)
@@ -910,4 +967,76 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 		if (batter.StartSwing(glfwGetTime(), key == battingKeys.breaking) && ball.InFlight() && !ball.WasBatted())
 			swungAtPitch = true;
 	}
+}
+
+void applyTeamUniforms()
+{
+	if (teams.size() < 2) return;
+	SetUniformTexture(0, teams[teamChoice[0]].home);
+	SetUniformTexture(1, teams[teamChoice[1]].away);
+}
+
+// 경기장 위에 팀 선택 화면을 겹쳐 그린다. 화면 픽셀 좌표(왼쪽 아래 0, 0)를 쓴다.
+void drawTeamSelect()
+{
+	const float screenWidth = static_cast<float>(width), screenHeight = static_cast<float>(height);
+	if (screenWidth <= 0.0f || screenHeight <= 0.0f) return;
+	const glm::mat4 screen = glm::ortho(0.0f, screenWidth, 0.0f, screenHeight, -1.0f, 1.0f);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glUseProgram(shaderProgramID);
+	const GLint unlitLocation = glGetUniformLocation(shaderProgramID, "unlit");
+	const GLint colorLocation = glGetUniformLocation(shaderProgramID, "sparkColor");
+	glUniform1i(unlitLocation, GL_TRUE);
+	glUniform1i(glGetUniformLocation(shaderProgramID, "receiveBallShadow"), GL_FALSE);
+
+	// color가 0이 아니면 그 색으로 칠하고, 0이면 texture 그림을 그대로 붙인다.
+	const auto rect = [&](float x, float y, float w, float h, const glm::vec3& color, GLuint texture)
+	{
+		Mesh quad = uiQuad;
+		quad.texture = texture; // 빌려 쓰는 텍스처라 이 복사본은 지우지 않는다
+		glUniform3fv(colorLocation, 1, glm::value_ptr(color));
+		const glm::mat4 model = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(x, y, 0.0f)), glm::vec3(w, h, 1.0f));
+		drawMesh(shaderProgramID, quad, model, screen);
+	};
+	const glm::vec3 none(0.0f), panel(0.05f, 0.07f, 0.12f), red(0.80f, 0.22f, 0.19f), blue(0.16f, 0.36f, 0.80f);
+
+	rect(0.0f, screenHeight * 0.12f, screenWidth, screenHeight * 0.76f, panel, 0);
+
+	const float titleWidth = glm::min(screenWidth * 0.45f, 480.0f);
+	const float titleHeight = titleWidth * 110.0f / 900.0f;
+	rect((screenWidth - titleWidth) * 0.5f, screenHeight * 0.86f - titleHeight - 12.0f, titleWidth, titleHeight, none, uiTitle);
+
+	// 로고를 한 줄로 놓고, 1P가 고른 팀은 빨간 테두리, 2P가 고른 팀은 파란 테두리를 두른다.
+	const int count = static_cast<int>(teams.size());
+	const float slot = glm::min(270.0f, screenWidth * 0.92f / count);
+	const float logoWidth = slot * 0.84f, logoHeight = logoWidth * 580.0f / 490.0f;
+	const float logoY = screenHeight * 0.5f - logoHeight * 0.5f;
+	const auto logoX = [&](int index) { return (screenWidth - count * slot) * 0.5f + index * slot + (slot - logoWidth) * 0.5f; };
+	const float outer = 14.0f, inner = 7.0f;
+	const float frame2P = teamChoice[0] == teamChoice[1] ? inner : outer;
+	rect(logoX(teamChoice[0]) - outer, logoY - outer, logoWidth + 2 * outer, logoHeight + 2 * outer, red, 0);
+	rect(logoX(teamChoice[1]) - frame2P, logoY - frame2P, logoWidth + 2 * frame2P, logoHeight + 2 * frame2P, blue, 0);
+	// 테두리 안쪽은 바탕색으로 다시 칠해, 투명한 로고 뒤로 테두리 색이 비치지 않게 한다.
+	rect(logoX(teamChoice[0]), logoY, logoWidth, logoHeight, panel, 0);
+	rect(logoX(teamChoice[1]), logoY, logoWidth, logoHeight, panel, 0);
+	for (int index = 0; index < count; ++index) rect(logoX(index), logoY, logoWidth, logoHeight, none, teams[index].logo);
+
+	// 1P 표시는 로고 위, 2P 표시는 로고 아래
+	const float labelWidth = 110.0f, labelHeight = labelWidth * 70.0f / 160.0f;
+	rect(logoX(teamChoice[0]) + (logoWidth - labelWidth) * 0.5f, logoY + logoHeight + outer + 10.0f, labelWidth, labelHeight, none, uiLabel1P);
+	rect(logoX(teamChoice[1]) + (logoWidth - labelWidth) * 0.5f, logoY - outer - 10.0f - labelHeight, labelWidth, labelHeight, none, uiLabel2P);
+
+	const float helpWidth = glm::min(screenWidth * 0.9f, 1100.0f);
+	const float helpHeight = helpWidth * 90.0f / 1400.0f;
+	rect((screenWidth - helpWidth) * 0.5f, screenHeight * 0.14f, helpWidth, helpHeight, none, uiHelp);
+
+	glUniform3f(colorLocation, 0.0f, 0.0f, 0.0f);
+	glUniform1i(unlitLocation, GL_FALSE);
+	glEnable(GL_DEPTH_TEST);
+	glEnable(GL_CULL_FACE);
+	glDisable(GL_BLEND);
+	glBindVertexArray(0);
 }

@@ -17,6 +17,7 @@ uniform mat4 lightViewProjection;
 uniform sampler2DShadow shadowMap;
 uniform bool useTexture;          // 모델 재질에 map_Kd 텍스처가 있으면 켠다
 uniform sampler2D diffuseTexture; // 1번 텍스처 자리
+uniform bool unlit;               // 화면 위 글자·로고: 조명 없이 텍스처 색 그대로
 
 out vec4 color;
 
@@ -89,7 +90,15 @@ void main()
         if (i == 0) visibility *= stadiumVisibility();
         lighting += weights[i] * lightColor * diffuse * visibility;
     }
-    vec3 surfaceColor = useTexture ? fragmentColor * texture(diffuseTexture, uv).rgb : fragmentColor;
+    // uv가 -1 인 꼭짓점(유니폼이 아닌 살·바지 등)은 텍스처를 쓰지 않는다. 0 경계에서 보간 오차로 조금 음수가 돼도 텍스처를 쓰도록 -0.5 로 비교한다.
+    vec3 surfaceColor = useTexture && uv.x > -0.5 ? fragmentColor * texture(diffuseTexture, uv).rgb : fragmentColor;
+    if (unlit)
+    {
+        // 로고처럼 투명한 바탕이 있는 그림은 텍스처 알파를 그대로 쓴다 (팀 선택 화면이 섞어 그린다).
+        float alpha = useTexture && uv.x > -0.5 ? texture(diffuseTexture, uv).a : 1.0;
+        color = vec4(surfaceColor, alpha);
+        return;
+    }
     vec3 result = lighting * surfaceColor + emission;
     color = vec4(result, 1.0);
 }

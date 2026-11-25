@@ -10,11 +10,21 @@
 #include "Model.h"
 #include "Texture.h"
 
+namespace
+{
+	GLuint uniformTextures[2]{}; // 빨강·파랑 유니폼 (팀 선택에 따라 바뀐다)
+}
+
+void SetUniformTexture(int side, GLuint texture)
+{
+	if (side == 0 || side == 1) uniformTextures[side] = texture;
+}
+
 bool InitBuffer(const std::filesystem::path& modelPath, Mesh& mesh)
 {
 	std::vector<Vertex> vertices;
 	std::filesystem::path texturePath;
-	if (!read_obj_file(modelPath, vertices, &texturePath)) return false;
+	if (!read_obj_file(modelPath, vertices, &texturePath, &mesh.uniformSide)) return false;
 	if (!texturePath.empty())
 	{
 		mesh.texture = LoadTexture(texturePath);
@@ -45,6 +55,34 @@ bool InitBuffer(const std::filesystem::path& modelPath, Mesh& mesh)
 	return true;
 }
 
+bool InitQuad(Mesh& mesh)
+{
+	const glm::vec3 white(1.0f), normal(0, 0, 1), black(0.0f);
+	const Vertex corners[4] = {
+		{{0, 0, 0}, white, normal, black, {0, 0}}, {{1, 0, 0}, white, normal, black, {1, 0}},
+		{{1, 1, 0}, white, normal, black, {1, 1}}, {{0, 1, 0}, white, normal, black, {0, 1}},
+	};
+	const Vertex vertices[6] = {corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]};
+	mesh.vertexCount = 6;
+	glGenVertexArrays(1, &mesh.VAO);
+	glBindVertexArray(mesh.VAO);
+	glGenBuffers(1, &mesh.VBO);
+	glBindBuffer(GL_ARRAY_BUFFER, mesh.VBO);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), nullptr);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, color)));
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, normal)));
+	glEnableVertexAttribArray(2);
+	glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, emission)));
+	glEnableVertexAttribArray(3);
+	glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, uv)));
+	glEnableVertexAttribArray(4);
+	glBindVertexArray(0);
+	return true;
+}
+
 void DeleteBuffer(Mesh& mesh)
 {
 	if (mesh.VBO != 0) glDeleteBuffers(1, &mesh.VBO);
@@ -62,15 +100,17 @@ void drawMesh(GLuint shaderProgramID, const Mesh& mesh, const glm::mat4& model, 
 	glUniformMatrix4fv(location, 1, GL_FALSE, glm::value_ptr(model));
 
 	// 텍스처가 있는 모델은 1번 텍스처 자리에 묶는다 (0번은 그림자 맵이 쓴다).
+	// 선수 인형은 지금 그 팀이 입는 유니폼 텍스처를 쓴다.
+	const GLuint texture = mesh.texture != 0 ? mesh.texture : mesh.uniformSide >= 0 ? uniformTextures[mesh.uniformSide] : 0;
 	const GLint useTexture = glGetUniformLocation(shaderProgramID, "useTexture");
-	if (mesh.texture != 0)
+	if (texture != 0)
 	{
 		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_2D, mesh.texture);
+		glBindTexture(GL_TEXTURE_2D, texture);
 		glUniform1i(glGetUniformLocation(shaderProgramID, "diffuseTexture"), 1);
 		glActiveTexture(GL_TEXTURE0);
 	}
-	glUniform1i(useTexture, mesh.texture != 0);
+	glUniform1i(useTexture, texture != 0);
 
 	glBindVertexArray(mesh.VAO);
 	glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount);

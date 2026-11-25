@@ -8,6 +8,8 @@
 #include <string_view>
 #include <unordered_map>
 
+#include <glm/common.hpp>
+
 struct Material
 {
 	glm::vec3 color{1.0f};
@@ -67,8 +69,59 @@ bool read_obj_index(std::string_view token, size_t count, size_t& index)
 	return true;
 }
 
+namespace
+{
+	// 선수 인형(player/fielder/runner_*.obj) 모델 좌표 기준 치수
+	constexpr float UNIFORM_WAIST = 0.72f;    // 상의 아래 끝
+	constexpr float UNIFORM_SHOULDER = 1.46f; // 상의 위 끝 (이 위는 목깃·모자)
+	constexpr float UNIFORM_TORSO_R = 0.42f;  // 몸통 반지름
+	constexpr float UNIFORM_ARM_R = 0.445f;   // 이보다 바깥에 꼭짓점이 있는 삼각형은 팔(소매)
+	const glm::vec3 UNIFORM_CAP_COLOR(0.12f, 0.16f, 0.28f); // 모자·목깃은 어느 팀이든 남색
+
+	// 유니폼 아틀라스(Tools/make_uniform_textures.ps1) 좌표를 붙인다.
+	//   u 0.0 ~ 0.5: 몸통 앞판 (앞에서 본 x 위치를 그대로 옮긴다)
+	//   u 0.5 ~ 1.0: 무늬만 있는 천 (등판과 팔)
+	//   v: 허리(0)에서 어깨(1)까지
+	// 유니폼이 아닌 부분은 uv를 -1로 두어 셰이더가 텍스처를 쓰지 않게 한다.
+	void applyUniformCoordinates(std::vector<Vertex>& vertices, const std::vector<size_t>& teamTriangles)
+	{
+		for (Vertex& vertex : vertices) vertex.uv = glm::vec2(-1.0f);
+		for (const size_t first : teamTriangles)
+		{
+			Vertex* triangle = &vertices[first];
+			float lowest = triangle[0].position.y, farthest = 0.0f;
+			glm::vec3 center(0.0f);
+			for (int corner = 0; corner < 3; ++corner)
+			{
+				const glm::vec3& p = triangle[corner].position;
+				lowest = glm::min(lowest, p.y);
+				farthest = glm::max(farthest, glm::length(glm::vec2(p.x, p.z)));
+				center += p / 3.0f;
+			}
+			if (lowest >= UNIFORM_SHOULDER - 0.01f)
+			{
+				for (int corner = 0; corner < 3; ++corner) triangle[corner].color = UNIFORM_CAP_COLOR;
+				continue;
+			}
+			const bool arm = farthest > UNIFORM_ARM_R;
+			const bool back = center.z < 0.0f;
+			for (int corner = 0; corner < 3; ++corner)
+			{
+				const glm::vec3& p = triangle[corner].position;
+				const float v = glm::clamp((p.y - UNIFORM_WAIST) / (UNIFORM_SHOULDER - UNIFORM_WAIST), 0.0f, 1.0f);
+				const float across = glm::clamp(p.x / UNIFORM_TORSO_R, -1.0f, 1.0f);
+				float u = 0.25f + 0.25f * across;                                                   // 앞판
+				if (back) u = 0.75f + 0.24f * across;                                               // 등판
+				if (arm) u = 0.75f + 0.22f * glm::clamp((p.x + p.z) / 0.7f, -1.0f, 1.0f);          // 소매
+				triangle[corner].uv = glm::vec2(u, v);
+				triangle[corner].color = glm::vec3(1.0f); // 텍스처 색을 그대로 쓴다
+			}
+		}
+	}
+}
+
 bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& vertices,
-	std::filesystem::path* texturePath)
+	std::filesystem::path* texturePath, int* uniformSide)
 {
 	std::ifstream file(filename);
 	if (!file)
@@ -82,7 +135,10 @@ bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& v
 	std::vector<glm::vec2> texcoords;
 	std::unordered_map<std::string, Material> materials;
 	Material material;
+	std::string materialName;
 	std::vector<Vertex> modelVertices;
+	std::vector<size_t> teamTriangles; // team_* 재질 삼각형의 첫 꼭짓점 번호
+	int teamSide = -1;
 	size_t lineNumber = 0;
 	auto fail = [&](const wchar_t* message)
 	{
@@ -122,6 +178,7 @@ bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& v
 			auto found = materials.find(name);
 			if (found == materials.end()) return fail(L"Unknown material.");
 			material = found->second;
+			materialName = name;
 			if (texturePath != nullptr && texturePath->empty() && !material.texture.empty()) *texturePath = material.texture;
 		}
 		else if (type == "f")
@@ -158,10 +215,20 @@ bool read_obj_file(const std::filesystem::path& filename, std::vector<Vertex>& v
 			}
 			std::string extra;
 			if (row >> extra && extra.front() != '#') return fail(L"A face must have three vertices.");
+			if (materialName == "team_red" || materialName == "team_blue")
+			{
+				teamTriangles.push_back(modelVertices.size() - 3);
+				teamSide = materialName == "team_red" ? 0 : 1;
+			}
 		}
 	}
 
 	if (file.bad() || modelVertices.empty()) return fail(L"No readable triangles.");
+	if (uniformSide != nullptr)
+	{
+		*uniformSide = teamSide;
+		if (teamSide >= 0) applyUniformCoordinates(modelVertices, teamTriangles);
+	}
 	vertices.swap(modelVertices);
 	return true;
 }
