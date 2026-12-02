@@ -43,6 +43,11 @@ glm::vec3 PitchingMachine::MouthPosition() const
 void PitchingMachine::Update(GLFWwindow* window, float deltaTime, Ball& ball)
 {
 	const auto down = [&](int key) { return glfwGetKey(window, key) == GLFW_PRESS; };
+	if (waitingForRelease)
+	{
+		waitingForRelease = down(keys.left) || down(keys.right) || down(keys.fastball) || down(keys.breaking);
+		return;
+	}
 
 	// 공이 날아가는 동안에는 다음 투구를 받지 않는다.
 	if (ball.InFlight())

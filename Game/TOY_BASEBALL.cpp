@@ -38,11 +38,31 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
 void drawLobby(double now);
 void drawGameResult();
+void drawPauseMenu();
 bool cursorOnPlayButton(GLFWwindow* window, const glm::vec4& button);
 
 GLint width = 1200;
 GLint height = 800;
 GLuint shaderProgramID = 0;
+
+// 메뉴를 보는 시간은 경기 시계에서 제외해 공·스윙·주루·연출을 함께 멈춘다.
+bool pauseMenuOpen = false;
+double pauseStartedAt = 0.0;
+double pausedDuration = 0.0;
+int pauseMenuSelection = 0;
+int pausedStance = 0;
+
+double gameTime()
+{
+	return (pauseMenuOpen ? pauseStartedAt : glfwGetTime()) - pausedDuration;
+}
+
+void closePauseMenu()
+{
+	if (!pauseMenuOpen) return;
+	pausedDuration += glfwGetTime() - pauseStartedAt;
+	pauseMenuOpen = false;
+}
 
 //--- 팀 선택 (제안서: 타이틀 화면에서 팀을 고른다)
 // 1P는 빨강 쪽(먼저 수비하는 홈 팀)이라 홈 유니폼, 2P는 파랑 쪽(먼저 공격하는 원정 팀)이라 원정 유니폼을 입는다.
@@ -63,7 +83,7 @@ Mesh stadium;
 Mesh lobbyTable;
 const char* const resultModels[] = {
 	"result_out.obj", "result_single.obj", "result_double.obj", "result_triple.obj", "result_home_run.obj",
-	"result_walk.obj"
+	"result_walk.obj", "result_ball.obj", "result_strike.obj", "result_strike_out.obj"
 };
 Mesh scoreboardResults[std::size(resultModels)];
 constexpr std::string_view scoreCharacters = "0123456789RHEB-";
@@ -93,6 +113,10 @@ constexpr double runScoreDuration = 0.5;
 constexpr double runScoreDisplayDuration = 1.0;
 double lastRunAt = -10.0;
 constexpr int walkResult = 5;
+constexpr int ballResult = 6;
+constexpr int strikeResult = 7;
+constexpr int strikeOutResult = 8;
+constexpr double pitchCallDisplayDuration = 1.25;
 constexpr int lampOffsets[] = {0, 3, 5};
 constexpr int lampCounts[] = {3, 2, 2};
 const char* const lampNames[] = {"ball", "strike", "out"};
@@ -697,13 +721,29 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 	std::cout << "Pitching (1P): A/D = aim left/right, hold and release W = fastball, S = breaking ball\n";
 
 	//--- 메인 루프
-	double lastTime = glfwGetTime();
+	double lastTime = gameTime();
 	while (glfwWindowShouldClose(window) == GLFW_FALSE)
 	{
 		// 프레임 사이 시간. 창을 끌 때처럼 오래 멈췄다 돌아와도 공이 순간이동하지 않게 줄인다.
-		const double now = glfwGetTime();
+		const double now = gameTime();
 		const float deltaTime = static_cast<float>((std::min)(now - lastTime, 0.05)); // Windows.h의 min 매크로를 피하려고 괄호로 감싼다
 		lastTime = now;
+
+		if (pauseMenuOpen)
+		{
+			if (inLobby) drawLobby(now);
+			else if (choosingTeams) drawTeamSelect();
+			else if (matchFinished && now >= resultScreenAt) drawGameResult();
+			else
+			{
+				const double celebration = celebrationBase >= 0 ? celebrationDuration : 0.0;
+				drawScene(matchFinished ? std::min(now, celebrationStartAt + celebration) : now, pausedStance);
+			}
+			drawPauseMenu();
+			glfwSwapBuffers(window);
+			glfwPollEvents();
+			continue;
+		}
 
 		if (!matchFinished && !inLobby && !choosingTeams) recordRuns(now);
 		if (matchFinished)
@@ -756,22 +796,28 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 		}
 		if (pitchInFlight && !ball.InFlight() && !ball.WasBatted())
 		{
+			resultShownAt = now;
 			if (swungAtPitch || ball.IsStrikePitch())
 			{
+				displayedResult = strikeResult;
 				if (++countByRow[1] == 3)
 				{
 					countByRow[0] = countByRow[1] = 0;
 					recordOut(now);
-					displayedResult = 0;
+					displayedResult = strikeOutResult;
 					resultShownAt = now;
 				}
 			}
-			else if (++countByRow[0] == 4)
+			else
 			{
-				countByRow[0] = countByRow[1] = 0;
-				advanceRunners(1, now, true);
-				++battingScore().walks;
-				displayedResult = walkResult;
+				displayedResult = ballResult;
+				if (++countByRow[0] == 4)
+				{
+					countByRow[0] = countByRow[1] = 0;
+					advanceRunners(1, now, true);
+					++battingScore().walks;
+					displayedResult = walkResult;
+				}
 			}
 		}
 		if (!resultApplied && ball.BasesAwarded() >= 0)
@@ -1328,9 +1374,11 @@ GLvoid drawScene(double now, int stance)
 		for (int index = 0; index < countByRow[row]; ++index)
 			drawMesh(shaderProgramID, countLamps[lampOffsets[row] + index], glm::mat4(1.0f), viewProjection);
 	}
-	// 아웃은 주루가 없으므로 잠깐 표시한다.
-	if ((displayedResult == 0 && now - resultShownAt < 1.25)
-		|| (displayedResult > 0 && runnerMoving(now)))
+	// 볼·스트라이크와 아웃은 주루가 없으므로 잠깐 표시한다.
+	if (((displayedResult == 0 || displayedResult == strikeOutResult) && now - resultShownAt < 1.25)
+		|| ((displayedResult == ballResult || displayedResult == strikeResult)
+			&& now - resultShownAt < pitchCallDisplayDuration)
+		|| (displayedResult > 0 && displayedResult <= walkResult && runnerMoving(now)))
 	{
 		drawMesh(shaderProgramID, scoreboardResults[displayedResult], glm::mat4(1.0f), viewProjection);
 	}
@@ -1441,7 +1489,7 @@ void startMatch(int menuNumber = 1)
 	halfInning = (startingInning - 1) * 2;
 	inLobby = false;
 	choosingTeams = false;
-	const double now = glfwGetTime();
+	const double now = gameTime();
 	if (menuNumber == 4)
 	{
 		countByRow[2] = 2;
@@ -1497,6 +1545,7 @@ bool cursorOnPlayButton(GLFWwindow* window, const glm::vec4& button)
 
 void returnToLobby(GLFWwindow* window)
 {
+	closePauseMenu();
 	inLobby = true;
 	choosingTeams = false;
 	matchFinished = false;
@@ -1522,15 +1571,109 @@ void returnToLobby(GLFWwindow* window)
 	glfwSetWindowTitle(window, "TOY BASEBALL");
 }
 
+glm::vec4 pauseMenuBounds(int item)
+{
+	const float scale = std::min(width / 960.0f, height / 640.0f);
+	return {width * 0.5f - 180.0f * scale,
+		height * 0.5f + (45.0f - 72.0f * item) * scale, 360.0f * scale, 56.0f * scale};
+}
+
+void activatePauseMenu(GLFWwindow* window, int item)
+{
+	if (item == 0) closePauseMenu();
+	else if (item == 1) returnToLobby(window);
+	else if (item == 2) glfwSetWindowShouldClose(window, GLFW_TRUE);
+}
+
+void drawPauseMenu()
+{
+	glfwGetFramebufferSize(glfwGetCurrentContext(), &width, &height);
+	if (width <= 0 || height <= 0) return;
+	glViewport(0, 0, width, height);
+	glUseProgram(shaderProgramID);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glDisable(GL_BLEND);
+	for (const char* name : {"depthPass", "solidTriangle", "useShadowMap", "receiveBallShadow"})
+		glUniform1i(glGetUniformLocation(shaderProgramID, name), GL_FALSE);
+	const GLint colorLocation = glGetUniformLocation(shaderProgramID, "sparkColor");
+	const glm::mat4 screen = glm::ortho(0.0f, static_cast<float>(width), 0.0f, static_cast<float>(height));
+	const float scale = std::min(width / 960.0f, height / 640.0f);
+	const auto rect = [&](const glm::vec4& bounds, const glm::vec3& color)
+	{
+		glUniform3fv(colorLocation, 1, glm::value_ptr(color));
+		const auto model = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(bounds.x, bounds.y, 0)),
+			glm::vec3(bounds.z, bounds.w, 1));
+		drawMesh(shaderProgramID, uiQuad, model, screen);
+	};
+	const auto text = [&](std::string_view label, float centerY, float pixel, const glm::vec3& color)
+	{
+		// 5x7 픽셀 글자. M/N처럼 비슷한 글자도 구분할 수 있게 폭을 확보한다.
+		constexpr unsigned char alphabet[][7] = {
+			{14,17,17,31,17,17,17}, {30,17,17,30,17,17,30}, {14,17,16,16,16,17,14},
+			{30,17,17,17,17,17,30}, {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
+			{14,17,16,23,17,17,15}, {17,17,17,31,17,17,17}, {14,4,4,4,4,4,14},
+			{7,2,2,2,2,18,12}, {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31},
+			{17,27,21,21,17,17,17}, {17,25,25,21,19,19,17}, {14,17,17,17,17,17,14},
+			{30,17,17,30,16,16,16}, {14,17,17,17,21,18,13}, {30,17,17,30,20,18,17},
+			{15,16,16,14,1,1,30}, {31,4,4,4,4,4,4}, {17,17,17,17,17,17,14},
+			{17,17,17,17,17,10,4}, {17,17,17,21,21,21,10}, {17,17,10,4,10,17,17},
+			{17,17,10,4,4,4,4}, {31,1,2,4,8,16,31}
+		};
+		pixel *= scale;
+		const float left = width * 0.5f - (label.size() * 6.0f - 1.0f) * pixel * 0.5f;
+		for (size_t letter = 0; letter < label.size(); ++letter)
+		{
+			const char c = label[letter];
+			if (c < 'A' || c > 'Z') continue;
+			for (int row = 0; row < 7; ++row)
+				for (int col = 0; col < 5; ++col)
+					if (alphabet[c - 'A'][row] & (1 << (4 - col)))
+						rect({left + (letter * 6 + col) * pixel,
+							centerY + (2.5f - row) * pixel, pixel, pixel}, color);
+		}
+	};
+	const float centerY = height * 0.5f;
+	rect({width * 0.5f - 224 * scale, centerY - 204 * scale, 448 * scale, 408 * scale}, {0.30f, 0.40f, 0.53f});
+	rect({width * 0.5f - 220 * scale, centerY - 200 * scale, 440 * scale, 400 * scale}, {0.07f, 0.10f, 0.16f});
+	text(!inLobby && !choosingTeams && !matchFinished ? "PAUSED" : "MENU", centerY + 146 * scale,
+		6.0f, {0.96f, 0.97f, 1.0f});
+	constexpr std::string_view labels[] = {"RESUME", "MAIN MENU", "QUIT"};
+	for (int item = 0; item < 3; ++item)
+	{
+		const glm::vec4 bounds = pauseMenuBounds(item);
+		const bool selected = pauseMenuSelection == item || cursorOnPlayButton(glfwGetCurrentContext(), bounds);
+		rect(bounds, selected ? glm::vec3(0.24f, 0.42f, 0.64f) : glm::vec3(0.14f, 0.20f, 0.29f));
+		text(labels[item], bounds.y + bounds.w * 0.5f, 4.0f, {0.96f, 0.97f, 1.0f});
+	}
+	text("ESC BACK   ENTER SELECT", centerY - 164 * scale, 2.2f, {0.67f, 0.76f, 0.88f});
+	glUniform3f(colorLocation, 0, 0, 0);
+	glEnable(GL_DEPTH_TEST);
+	glEnable(GL_CULL_FACE);
+	glBindVertexArray(0);
+}
+
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int)
 {
 	if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) return;
+	if (pauseMenuOpen)
+	{
+		glfwGetFramebufferSize(window, &width, &height);
+		if (width <= 0 || height <= 0) return;
+		for (int item = 0; item < 3; ++item)
+			if (cursorOnPlayButton(window, pauseMenuBounds(item)))
+			{
+				activatePauseMenu(window, item);
+				break;
+			}
+		return;
+	}
 	if (!matchFinished && !inLobby && !choosingTeams) return;
 	glfwGetFramebufferSize(window, &width, &height);
 	if (width <= 0 || height <= 0) return;
 	if (matchFinished)
 	{
-		if (glfwGetTime() >= resultScreenAt && cursorOnPlayButton(window, resultMenuBounds()))
+		if (gameTime() >= resultScreenAt && cursorOnPlayButton(window, resultMenuBounds()))
 			returnToLobby(window);
 		return;
 	}
@@ -1689,7 +1832,29 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 {
 	if (action != GLFW_PRESS) return;
 
-	if (key == GLFW_KEY_Q || key == GLFW_KEY_ESCAPE)
+	if (key == GLFW_KEY_ESCAPE)
+	{
+		if (pauseMenuOpen) closePauseMenu();
+		else
+		{
+			pauseStartedAt = glfwGetTime();
+			pauseMenuOpen = true;
+			pauseMenuSelection = 0;
+			const PitchKeys& keys = redBatting ? PITCH_KEYS_1P : PITCH_KEYS_2P;
+			pausedStance = glfwGetKey(window, keys.right) - glfwGetKey(window, keys.left);
+			pitchingMachine.SuspendInput();
+		}
+		return;
+	}
+	if (pauseMenuOpen)
+	{
+		if (key == GLFW_KEY_UP || key == GLFW_KEY_W) pauseMenuSelection = (pauseMenuSelection + 2) % 3;
+		else if (key == GLFW_KEY_DOWN || key == GLFW_KEY_S) pauseMenuSelection = (pauseMenuSelection + 1) % 3;
+		else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE)
+			activatePauseMenu(window, pauseMenuSelection);
+		return;
+	}
+	if (key == GLFW_KEY_Q)
 	{
 		glfwSetWindowShouldClose(window, GLFW_TRUE);
 		return;
@@ -1721,7 +1886,7 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 		applyTeamUniforms();
 		return;
 	}
-	const double now = glfwGetTime();
+	const double now = gameTime();
 	if (changingSides(now) || batterEntering(now)) return;
 	const PitchKeys& battingKeys = redBatting ? PITCH_KEYS_1P : PITCH_KEYS_2P;
 	if (key == battingKeys.fastball || key == battingKeys.breaking)

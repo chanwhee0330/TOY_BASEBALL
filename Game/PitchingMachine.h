@@ -38,7 +38,10 @@ public:
 		aimX = 0.0f;
 		chargingKey = 0;
 		chargeTime = 0.0f;
+		waitingForRelease = false;
 	}
+	// 메뉴 조작에 쓴 키가 재개 직후 투구로 이어지지 않도록 모두 놓을 때까지 기다린다.
+	void SuspendInput() { chargingKey = 0; chargeTime = 0.0f; waitingForRelease = true; }
 	// 키 입력을 읽어 조준하고, 직구·변화구 키를 놓는 순간 ball을 쏜다.
 	void Update(GLFWwindow* window, float deltaTime, Ball& ball);
 
@@ -55,4 +58,5 @@ private:
 	float aimX = 0.0f;       // 홈플레이트 위 조준 위치 (좌우, x)
 	int chargingKey = 0;     // 누르고 있는 구종 키 (0이면 없음)
 	float chargeTime = 0.0f; // 구종 키를 누르고 있던 시간
+	bool waitingForRelease = false;
 };

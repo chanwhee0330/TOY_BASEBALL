@@ -695,7 +695,7 @@ def main():
     for base in (1, 2, 3):
         build_stadium(occupied_base=base).write(
             os.path.join(out, f'scoreboard_base_{base}.obj'), 'scoreboard_base.mtl', f'Occupied base {base}')
-    for result in ('OUT', 'SINGLE', 'DOUBLE', 'TRIPLE', 'HOME RUN', 'WALK'):
+    for result in ('OUT', 'SINGLE', 'DOUBLE', 'TRIPLE', 'HOME RUN', 'WALK', 'BALL', 'STRIKE', 'STRIKE OUT'):
         name = 'result_' + result.lower().replace(' ', '_')
         build_stadium(result).write(os.path.join(out, name + '.obj'), 'result_text.mtl', result)
     for name, mesh, title in (('stadium', build_stadium(), 'Toy baseball stadium'),
