@@ -41,6 +41,7 @@
     <ClCompile Include="Ball.cpp" />
     <ClCompile Include="Texture.cpp" />
     <ClCompile Include="Teams.cpp" />
+    <ClCompile Include="Sound.cpp" />
     <ClInclude Include="Model.h" />
     <ClInclude Include="Mesh.h" />
     <ClInclude Include="Pitcher.h" />
@@ -50,6 +51,7 @@
     <ClInclude Include="Ball.h" />
     <ClInclude Include="Texture.h" />
     <ClInclude Include="Teams.h" />
+    <ClInclude Include="Sound.h" />
     <None Include="vertex.glsl" />
     <None Include="fragment.glsl" />
     <None Include="..\Assets\Models\stadium.obj" />

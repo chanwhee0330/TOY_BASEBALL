@@ -24,6 +24,7 @@
 #include "Pitcher.h"
 #include "PitchingMachine.h"
 #include "Player.h"
+#include "Sound.h"
 #include "Teams.h"
 #include "Texture.h"
 
@@ -266,6 +267,8 @@ void finishMatch(double now)
 	celebrationStartAt = celebrationBase > 0
 		? std::max(now, runnerStart + celebrationBase * secondsPerBase) : now;
 	resultScreenAt = celebrationStartAt + (celebrationBase >= 0 ? celebrationDuration : 0.0) + gameOverDuration;
+	Sound::PlayAt(resultScreenAt - gameOverDuration, Sfx::GameSet);
+	Sound::PlayAt(resultScreenAt, teamScores[0].runs == teamScores[1].runs ? Sfx::Draw : Sfx::Win);
 	glfwSetWindowTitle(glfwGetCurrentContext(), "TOY BASEBALL - Final score");
 }
 
@@ -290,6 +293,7 @@ void recordOut(double now)
 		}
 		changeStart = now;
 		patrolPause += changeDuration;
+		Sound::PlayAt(now + 0.6, Sfx::Whistle);
 		scoreShownAt = now;
 		scoreDisplayDuration = 2.0;
 		redBatting = !redBatting;
@@ -320,6 +324,7 @@ void recordRuns(double now)
 		runner.scored = true;
 		++score.runs;
 		++score.inningRuns[inning];
+		Sound::Play(Sfx::Score);
 		scoreShownAt = now;
 		scoreDisplayDuration = runScoreDisplayDuration;
 		lastRunAt = now;
@@ -692,6 +697,7 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 
 	// 로비에서 PLAY BALL을 누르면 팀 선택 화면으로 이동한다.
 	const auto textureDirectory = programDirectory / "Assets" / "Textures";
+	Sound::Init(programDirectory / "Assets" / "Sounds");
 	teams = LoadTeams(textureDirectory);
 	uiTitle = LoadTexture(textureDirectory / "ui_title.png");
 	uiHelp = LoadTexture(textureDirectory / "ui_help.png");
@@ -728,6 +734,10 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 		const double now = gameTime();
 		const float deltaTime = static_cast<float>((std::min)(now - lastTime, 0.05)); // Windows.h의 min 매크로를 피하려고 괄호로 감싼다
 		lastTime = now;
+
+		// 예약된 소리를 내고, 투구 중이 아니면 충전 소리를 끈다.
+		Sound::Update(now);
+		if (pauseMenuOpen || inLobby || choosingTeams || matchFinished) Sound::SetLoop(Sfx::ChargeLoop, false);
 
 		if (pauseMenuOpen)
 		{
@@ -776,6 +786,9 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 		if (!runnerMoving(now) && !changingSides(now) && !showingWalkCloseup(now) && !batterEntering(now)
 			&& now - lastRunAt >= runScoreDuration)
 			pitchingMachine.Update(window, deltaTime, ball);
+		// 충전할수록 모터 소리가 높아진다.
+		const float chargePower = ball.InFlight() ? -1.0f : pitchingMachine.ChargePower();
+		Sound::SetLoop(Sfx::ChargeLoop, chargePower >= 0.0f, 0.55f, 0.8f + 0.9f * chargePower);
 		if (!wasInFlight && ball.InFlight()) swungAtPitch = false;
 		const bool pitchInFlight = ball.InFlight() && !ball.WasBatted();
 		if (!ball.WasBatted()) resultApplied = false;
@@ -797,22 +810,27 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 		if (pitchInFlight && !ball.InFlight() && !ball.WasBatted())
 		{
 			resultShownAt = now;
+			Sound::Play(Sfx::Mitt);
 			if (swungAtPitch || ball.IsStrikePitch())
 			{
 				displayedResult = strikeResult;
 				if (++countByRow[1] == 3)
 				{
 					countByRow[0] = countByRow[1] = 0;
+					Sound::PlayAt(now + 0.15, Sfx::StrikeOut);
 					recordOut(now);
 					displayedResult = strikeOutResult;
 					resultShownAt = now;
 				}
+				else Sound::PlayAt(now + 0.15, Sfx::CallStrike);
 			}
 			else
 			{
 				displayedResult = ballResult;
+				Sound::PlayAt(now + 0.15, Sfx::CallBall);
 				if (++countByRow[0] == 4)
 				{
+					Sound::PlayAt(now + 0.55, Sfx::Walk);
 					countByRow[0] = countByRow[1] = 0;
 					advanceRunners(1, now, true);
 					++battingScore().walks;
@@ -826,6 +844,16 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 			resultApplied = true;
 			displayedResult = ball.BasesAwarded();
 			resultShownAt = now;
+			switch (ball.BasesAwarded())
+			{
+			case 0: Sound::PlayAt(now + 0.25, Sfx::Out); break;
+			case 4:
+				// 홈런: 불꽃놀이
+				Sound::PlayAt(now + 0.3, Sfx::Firework);
+				Sound::PlayAt(now + 0.9, Sfx::Firework, 0.8f, 1.12f);
+				Sound::PlayAt(now + 1.6, Sfx::Firework, 0.7f, 0.9f);
+				break;
+			}
 			if (ball.BasesAwarded() > 0)
 			{
 				++battingScore().hits;
@@ -867,6 +895,7 @@ GLFWwindow* window = glfwCreateWindow(width, height, "TOY BASEBALL", nullptr, nu
 	glDeleteTextures(1, &shadowDepthTexture);
 	glDeleteProgram(shaderProgramID);
 	glfwDestroyWindow(window);
+	Sound::Shutdown();
 	glfwTerminate();
 	return EXIT_SUCCESS;
 }
@@ -1476,6 +1505,7 @@ void openTeamSelect()
 {
 	inLobby = false;
 	choosingTeams = teamSelectionAvailable;
+	Sound::Play(Sfx::UiConfirm);
 	if (choosingTeams)
 		std::cout << "Choose teams: 1P A/D, 2P Left/Right, Enter to start, 1-3 to choose an inning\n"
 			<< "Debug starts: 4 = top 3rd, two outs, home leads 1-0; 5 = bottom 3rd, tied, bases loaded\n";
@@ -1483,13 +1513,20 @@ void openTeamSelect()
 
 void startMatch(int menuNumber = 1)
 {
-	if (teamChoice[0] == teamChoice[1]) return;
+	if (teamChoice[0] == teamChoice[1])
+	{
+		Sound::Play(Sfx::UiDeny);
+		return;
+	}
 	applyTeamUniforms();
 	const int startingInning = std::min(menuNumber, matchInnings);
 	halfInning = (startingInning - 1) * 2;
 	inLobby = false;
 	choosingTeams = false;
 	const double now = gameTime();
+	Sound::ClearScheduled();
+	Sound::Play(Sfx::UiConfirm);
+	Sound::PlayAt(now + 0.15, Sfx::Opening);
 	if (menuNumber == 4)
 	{
 		countByRow[2] = 2;
@@ -1546,6 +1583,8 @@ bool cursorOnPlayButton(GLFWwindow* window, const glm::vec4& button)
 void returnToLobby(GLFWwindow* window)
 {
 	closePauseMenu();
+	Sound::ClearScheduled();
+	Sound::StopLoops();
 	inLobby = true;
 	choosingTeams = false;
 	matchFinished = false;
@@ -1580,6 +1619,7 @@ glm::vec4 pauseMenuBounds(int item)
 
 void activatePauseMenu(GLFWwindow* window, int item)
 {
+	Sound::Play(Sfx::UiConfirm);
 	if (item == 0) closePauseMenu();
 	else if (item == 1) returnToLobby(window);
 	else if (item == 2) glfwSetWindowShouldClose(window, GLFW_TRUE);
@@ -1674,7 +1714,10 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int)
 	if (matchFinished)
 	{
 		if (gameTime() >= resultScreenAt && cursorOnPlayButton(window, resultMenuBounds()))
+		{
+			Sound::Play(Sfx::UiConfirm);
 			returnToLobby(window);
+		}
 		return;
 	}
 	const float screenWidth = static_cast<float>(width), screenHeight = static_cast<float>(height);
@@ -1834,6 +1877,7 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 
 	if (key == GLFW_KEY_ESCAPE)
 	{
+		Sound::Play(Sfx::UiMove);
 		if (pauseMenuOpen) closePauseMenu();
 		else
 		{
@@ -1848,6 +1892,7 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 	}
 	if (pauseMenuOpen)
 	{
+		if (key == GLFW_KEY_UP || key == GLFW_KEY_W || key == GLFW_KEY_DOWN || key == GLFW_KEY_S) Sound::Play(Sfx::UiMove);
 		if (key == GLFW_KEY_UP || key == GLFW_KEY_W) pauseMenuSelection = (pauseMenuSelection + 2) % 3;
 		else if (key == GLFW_KEY_DOWN || key == GLFW_KEY_S) pauseMenuSelection = (pauseMenuSelection + 1) % 3;
 		else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE)
@@ -1875,6 +1920,7 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 	{
 		// 1P: A/D, 2P: ←/→ 로 팀을 바꾸고, 서로 다른 팀일 때 Enter(또는 Space)로 시작한다.
 		const int count = static_cast<int>(teams.size());
+		if (key == GLFW_KEY_A || key == GLFW_KEY_D || key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT) Sound::Play(Sfx::UiMove);
 		if (key == GLFW_KEY_A) teamChoice[0] = (teamChoice[0] + count - 1) % count;
 		if (key == GLFW_KEY_D) teamChoice[0] = (teamChoice[0] + 1) % count;
 		if (key == GLFW_KEY_LEFT) teamChoice[1] = (teamChoice[1] + count - 1) % count;
@@ -1891,8 +1937,11 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int)
 	const PitchKeys& battingKeys = redBatting ? PITCH_KEYS_1P : PITCH_KEYS_2P;
 	if (key == battingKeys.fastball || key == battingKeys.breaking)
 	{
-		if (batter.StartSwing(now, key == battingKeys.breaking) && ball.InFlight() && !ball.WasBatted())
-			swungAtPitch = true;
+		if (batter.StartSwing(now, key == battingKeys.breaking))
+		{
+			Sound::Play(Sfx::Swing);
+			if (ball.InFlight() && !ball.WasBatted()) swungAtPitch = true;
+		}
 	}
 }
 

@@ -46,12 +46,15 @@
     <GraphicsModelFile Include="$(GraphicsProjectRoot)Assets\Models\pitching_machine.obj;$(GraphicsProjectRoot)Assets\Models\pitching_machine.mtl" />
     <!-- 팀 유니폼·로고·팀 선택 화면 글자 (Tools/make_uniform_textures.ps1 이 만든다) -->
     <GraphicsTextureFile Include="$(GraphicsProjectRoot)Assets\Textures\*.png;$(GraphicsProjectRoot)Assets\Textures\teams.txt" />
-    <UpToDateCheckInput Include="@(GraphicsRuntimeFile);@(GraphicsModelFile);@(GraphicsTextureFile)" />
-    <UpToDateCheckOutput Include="@(GraphicsRuntimeFile->'$(OutDir)%(Filename)%(Extension)');@(GraphicsModelFile->'$(OutDir)Assets\Models\%(Filename)%(Extension)');@(GraphicsTextureFile->'$(OutDir)Assets\Textures\%(Filename)%(Extension)')" />
+    <!-- 효과음 (Tools/make_sounds.py 가 만든다) -->
+    <GraphicsSoundFile Include="$(GraphicsProjectRoot)Assets\Sounds\*.wav" />
+    <UpToDateCheckInput Include="@(GraphicsRuntimeFile);@(GraphicsModelFile);@(GraphicsTextureFile);@(GraphicsSoundFile)" />
+    <UpToDateCheckOutput Include="@(GraphicsRuntimeFile->'$(OutDir)%(Filename)%(Extension)');@(GraphicsModelFile->'$(OutDir)Assets\Models\%(Filename)%(Extension)');@(GraphicsTextureFile->'$(OutDir)Assets\Textures\%(Filename)%(Extension)');@(GraphicsSoundFile->'$(OutDir)Assets\Sounds\%(Filename)%(Extension)')" />
   </ItemGroup>
   <Target Name="CopyGraphicsRuntimeFiles" AfterTargets="Build">
     <Copy SourceFiles="@(GraphicsRuntimeFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(GraphicsModelFile)" DestinationFolder="$(OutDir)Assets\Models\" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(GraphicsTextureFile)" DestinationFolder="$(OutDir)Assets\Textures\" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(GraphicsSoundFile)" DestinationFolder="$(OutDir)Assets\Sounds\" SkipUnchangedFiles="true" />
   </Target>
 </Project>

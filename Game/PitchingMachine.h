@@ -44,6 +44,8 @@ public:
 	void SuspendInput() { chargingKey = 0; chargeTime = 0.0f; waitingForRelease = true; }
 	// 키 입력을 읽어 조준하고, 직구·변화구 키를 놓는 순간 ball을 쏜다.
 	void Update(GLFWwindow* window, float deltaTime, Ball& ball);
+	// 구종 키를 누르고 있는 동안 0~1의 충전 정도, 누르고 있지 않으면 -1 (충전 소리에 쓴다).
+	float ChargePower() const;
 
 	// 공이 나오는 발사구 중심 (월드 좌표). 기계는 움직이지 않고, 조준은 공이 날아가는 방향만 바꾼다.
 	glm::vec3 MouthPosition() const;

@@ -1,4 +1,7 @@
 #include "Ball.h"
+#include "Sound.h"
+
+#include <string_view>
 
 #include <cmath>
 #include <iostream>
@@ -78,6 +81,7 @@ void Ball::ResolveFielding(bool touchedDefense)
 	const glm::vec2 fromMound(position.x, position.z - moundZ);
 	const bool infield = glm::dot(fromMound, fromMound) <= infieldRadius * infieldRadius;
 	basesAwarded = touchedDefense || infield ? 0 : 1;
+	if (touchedDefense) Sound::Play(Sfx::Pocket);
 	std::cout << "  " << (basesAwarded == 0 ? "OUT" : "SINGLE") << '\n';
 	velocity = glm::vec3(0.0f);
 	flying = false;
@@ -179,6 +183,9 @@ bool Ball::TryHit(PitchType swingType, int stance, double timingError, double ti
 		-glm::cos(angle) * horizontalSpeed);
 	batted = true;
 	trail.clear();
+	// 결과에 따라 타격음을 고른다: 완벽한 타격은 '따악', 정타는 '탁', 빗맞으면 '툭'.
+	const std::string_view contact(result);
+	Sound::Play(contact == "perfect contact" ? Sfx::HitPerfect : contact == "squared up" ? Sfx::Hit : Sfx::HitWeak);
 	std::cout << "  " << result << ", spray angle " << glm::degrees(angle) << " deg\n";
 	return true;
 }
@@ -263,6 +270,7 @@ void Ball::Update(float deltaTime)
 						constexpr int zoneBases[] = {3, 2, 1, 4, 1, 2, 3};
 						basesAwarded = zoneBases[zone];
 						std::cout << "  " << FENCE_RESULTS[zone] << '\n';
+						Sound::Play(Sfx::Fence);
 						flying = false;
 						return;
 					}
@@ -282,6 +290,10 @@ void Ball::Update(float deltaTime)
 
 			// 착지 충격에 비례해 수평 속도를 잃고, 작은 반동은 구름 운동으로 바꾼다.
 			const float impactSpeed = -velocity.y;
+			// 세게 떨어질수록 크고 낮게 '통' 소리가 난다. 거의 구르는 수준이면 소리를 내지 않는다.
+			if (impactSpeed > 0.6f)
+				Sound::Play(Sfx::Bounce, glm::clamp(impactSpeed / 6.0f, 0.15f, 1.0f),
+					glm::clamp(1.25f - impactSpeed * 0.04f, 0.9f, 1.25f));
 			const glm::vec3 horizontalVelocity(velocity.x, 0.0f, velocity.z);
 			const float horizontalSpeed = glm::length(horizontalVelocity);
 			const float speedRatio = horizontalSpeed > 0.0f

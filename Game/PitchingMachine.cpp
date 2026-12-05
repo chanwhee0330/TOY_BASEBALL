@@ -1,4 +1,5 @@
 #include "PitchingMachine.h"
+#include "Sound.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +39,11 @@ void PitchingMachine::Delete()
 glm::vec3 PitchingMachine::MouthPosition() const
 {
 	return glm::vec3(placeOnField(position, yaw) * glm::vec4(MODEL_MOUTH, 1.0f));
+}
+
+float PitchingMachine::ChargePower() const
+{
+	return chargingKey != 0 ? chargeTime / MAX_CHARGE : -1.0f;
 }
 
 void PitchingMachine::Update(GLFWwindow* window, float deltaTime, Ball& ball)
@@ -83,6 +89,7 @@ void PitchingMachine::Update(GLFWwindow* window, float deltaTime, Ball& ball)
 
 	const auto pitchType = breaking ? Ball::PitchType::Breaking : Ball::PitchType::Fastball;
 	ball.Launch(MouthPosition(), glm::vec3(aimX, Ball::PlateHeight(pitchType), 0.0f), speed, pitchType);
+	Sound::Play(Sfx::Launch, 0.65f + 0.35f * power, 0.95f + 0.2f * power);
 	std::cout << keys.name << " pitch: " << (breaking ? "breaking ball" : "fastball") << ' '
 		<< static_cast<int>(toKmh(speed)) << " km/h, aim " << aimX * METERS_PER_UNIT << " m\n";
 	aimX = 0.0f; // 다음 투구는 다시 가운데에서 시작한다
